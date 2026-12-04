@@ -36,6 +36,7 @@ import sys
 from datetime import datetime, timedelta
 
 import pdfplumber
+from pdfminer.pdfdocument import PDFPasswordIncorrect
 from pdfplumber.utils.exceptions import PdfminerException
 
 import build_dashboard
@@ -81,6 +82,12 @@ def why(e):
     """Error type plus any wrapped error types, e.g. 'PdfminerException: PDFPasswordIncorrect' (never contents)."""
     inner = [type(a).__name__ for a in getattr(e, "args", ()) if isinstance(a, BaseException)]
     return type(e).__name__ + (f": {', '.join(inner)}" if inner else "")
+
+
+def wrong_password(e):
+    """pdfplumber wraps every open failure in PdfminerException: only PDFPasswordIncorrect inside it means the password
+    was wrong or missing. A truncated or non-PDF file (PDFSyntaxError) is not a reason to ask for one."""
+    return isinstance(e, PdfminerException) and any(isinstance(a, PDFPasswordIncorrect) for a in e.args)
 
 
 @functools.cache
@@ -160,8 +167,10 @@ def read_pdf(path):
     for pw in candidates(path):
         try:
             return extract(path, pw)
-        except PdfminerException as e:  # pdfplumber wraps every open/decrypt failure in this: wrong or missing
-            errors.append(e)  # password. Anything else is a parser problem: let it reach main()'s SKIP
+        except PdfminerException as e:
+            if not wrong_password(e):
+                raise  # a corrupt or half-downloaded file: main() prints SKIP and goes on with the other statements
+            errors.append(e)
     if (
         not sys.stdin.isatty()
     ):  # the Gmail listener / a script: nobody to ask. Stop rather than write a ledger missing this file.
@@ -178,6 +187,8 @@ def read_pdf(path):
         try:
             rows = extract(path, pw)
         except PdfminerException as e:
+            if not wrong_password(e):
+                raise
             last = e
             print(f"  that password doesn't open it ({why(e)})")
             continue
@@ -272,6 +283,15 @@ def main(progress=None) -> int:
     if reworded:
         print(f"  {reworded} row(s) took the newer statement's wording for the same transaction")
 
+    if not merged:
+        # Never overwrite a good ledger.csv with nothing. Checked on the statement rows, before the manual rows join:
+        # a hand-entered row alone must not replace a ledger because every PDF was skipped.
+        print("\nNo transactions were read — ledger and dashboard left unchanged.")
+        if skipped:
+            print(f"  {len(skipped)} file(s) skipped (wrong/no password): " + ", ".join(n for n, _ in skipped))
+        print("(Check the password, or that Statement/ holds valid PDFs.)")
+        return 1
+
     step("merge")
     # Hand-entered rows (spends no bank record covers) live in manual_entries.csv.
     manual = os.path.join(HERE, "manual_entries.csv")
@@ -346,14 +366,6 @@ def main(progress=None) -> int:
         print(f"  manual entries: {added} added of {len(extra)}")
         if early:
             print(f"  {early} payment email(s) left out: older than that bank's first statement row")
-
-    if not merged:
-        # Never overwrite a good ledger.csv with nothing.
-        print("\nNo transactions were read — ledger and dashboard left unchanged.")
-        if skipped:
-            print(f"  {len(skipped)} file(s) skipped (wrong/no password): " + ", ".join(n for n, _ in skipped))
-        print("(Check the password, or that Statement/ holds valid PDFs.)")
-        return 1
 
     if conflicts:
         print(

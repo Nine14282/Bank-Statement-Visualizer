@@ -222,3 +222,42 @@ def test_main_raises_on_duplicate_ids_after_merge(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["update_statement.py", str(src), str(tmp_path / "ledger.csv")])
     with pytest.raises(AssertionError, match="duplicate transaction IDs after merge"):
         us.main(progress=lambda stage, *a: setattr(Twin, "armed", stage == "merge"))
+
+
+def test_main_keeps_the_old_ledger_when_only_manual_rows_remain(monkeypatch, tmp_path):
+    """Every PDF skipped + one hand-entered row must not replace a good ledger.csv with that one row."""
+    src, dst = tmp_path / "Statement", tmp_path / "ledger.csv"
+    src.mkdir()
+    (src / "a.pdf").write_bytes(b"a")
+    dst.write_text("old ledger", encoding="utf-8")
+
+    def broken(path):
+        raise ValueError("unreadable")
+
+    monkeypatch.setattr(us, "read_pdf", broken)
+    monkeypatch.setattr(build_dashboard, "build", lambda csv_path=None: None)
+    (tmp_path / "manual_entries.csv").write_text(
+        "Date,Description,Category,Amount,Balance,Bank\n2026-01-05 12:00,lunch,Food,-50.00,,Manual\n",
+        encoding="utf-8-sig",
+    )
+    monkeypatch.setattr(sys, "argv", ["update_statement.py", str(src), str(dst)])
+    assert us.main() == 1
+    assert dst.read_text(encoding="utf-8") == "old ledger"
+
+
+def test_only_a_wrong_password_counts_as_one(monkeypatch):
+    from pdfminer.pdfdocument import PDFPasswordIncorrect
+    from pdfminer.pdfparser import PDFSyntaxError
+    from pdfplumber.utils.exceptions import PdfminerException
+
+    assert us.wrong_password(PdfminerException(PDFPasswordIncorrect()))
+    assert not us.wrong_password(PdfminerException(PDFSyntaxError("no header")))  # truncated or not a PDF
+
+    # read_pdf lets such a file reach main()'s SKIP instead of asking for a password (or exiting a cron run)
+    def corrupt(path, pw=None):
+        raise PdfminerException(PDFSyntaxError("no header"))
+
+    monkeypatch.setattr(us, "extract", corrupt)
+    monkeypatch.setattr(us, "candidates", lambda path: [None])
+    with pytest.raises(PdfminerException):
+        us.read_pdf("a.pdf")

@@ -124,17 +124,20 @@ def interest_last(records):
     553.51, the day's last balance, + 1.53). Such a row is moved to the end of its day at 23:59 (the time
     KBank uses for interest) so the balance chain holds. A row whose balance already chains stays put."""
     out, held, prev = [], [], None
-    for r in records:
+    for i, r in enumerate(records):
         if held and r["date"] != held[0]["date"]:
             out += held
             held = []
         amt = (r["dep"] or 0.0) - (r["wd"] or 0.0)
-        early = (
-            " ".join(r["desc"]).startswith(INTEREST)
-            and prev is not None
-            and r["bal"] is not None
-            and abs(prev + amt - r["bal"]) > 0.01
-        )
+        early = False
+        if " ".join(r["desc"]).startswith(INTEREST) and r["bal"] is not None:
+            if prev is not None:
+                early = abs(prev + amt - r["bal"]) > 0.01
+            elif i + 1 < len(records) and records[i + 1]["bal"] is not None:
+                # First row of the statement: no balance before it, so test it against the row after it. If this
+                # row chains, the next row starts from its balance (an overlapping statement then agrees on its time).
+                nxt = records[i + 1]
+                early = abs(nxt["bal"] - ((nxt["dep"] or 0.0) - (nxt["wd"] or 0.0)) - r["bal"]) > 0.01
         if early:
             held.append({**r, "time": "23:59"})
         else:

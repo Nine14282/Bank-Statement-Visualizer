@@ -31,6 +31,14 @@ def test_interest_row_that_already_chains_stays_put(day):
     assert [r["Date"][-5:] for r in build_rows(day[:1] + ok)[0]] == ["21:00", "01:47"]
 
 
+def test_interest_row_first_in_the_statement_is_judged_by_the_row_after_it(day):
+    # An overlapping statement that starts on the interest row: no balance before it, same result as the full one.
+    rows, _ = build_rows(day[1:])
+    assert [r["Date"][-5:] for r in rows] == ["08:44", "14:24", "23:59"], rows
+    chained = [rec("01:47", "ดอกเบี้ยและภาษี (IIPS)", 0.0, 1.53, 96.04), rec("08:44", "x", 15.0, None, 81.04)]
+    assert [r["Date"][-5:] for r in build_rows(chained)[0]] == ["01:47", "08:44"]  # chains: stays
+
+
 def test_held_interest_row_released_on_date_change_and_year_is_be_minus_543(day):
     rows, st = build_rows([*day, rec("09:00", "จ่ายค่าสินค้า/บริการ w", 5.0, None, 550.04, "01/07/69")])
     assert [r["Date"] for r in rows] == [
