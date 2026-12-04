@@ -57,3 +57,15 @@ def test_find_gaps_drops_offsetting_jumps_posted_out_of_order():
         t("2026-01-02 08:00", -5, 65),
     ]
     assert bd.find_gaps(swapped)["breaks"] == []
+
+
+def test_find_gaps_does_not_net_one_banks_jump_against_anothers():
+    # an own transfer whose two statements are both missing: KTB +100 and KBANK -100 are two real gaps
+    tx = [
+        t("2026-01-01 10:00", 100, 100),
+        t("2026-01-01 10:00", 50, 50, "KBANK"),
+        t("2026-01-02 09:00", -10, 190),
+        t("2026-01-02 09:00", -10, -60, "KBANK"),
+    ]
+    got = bd.find_gaps(tx)["breaks"]
+    assert {(b["bank"], b["missing"]) for b in got} == {("KTB", 100), ("KBANK", -100)}, got

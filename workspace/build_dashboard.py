@@ -90,16 +90,21 @@ def find_gaps(tx):
     # Rows posted out of order around midnight/month-end show up as a jump and an
     # equal and opposite jump a few rows later. A run of nearby jumps that nets to
     # zero moved no money, so drop it; what survives is genuinely missing.
+    # Per bank: a KTB jump and an equal and opposite KBANK jump are two missing statements, not one reordering.
     day = lambda d: datetime.date.fromisoformat(d[:10])
-    real, run = [], []
-    for b in breaks:
-        if run and (day(b["after"]) - day(run[-1]["before"])).days > 2:
-            real += run
-            run = []
-        run.append(b)
-        if abs(sum(r["missing"] for r in run)) < 0.011:
-            run = []
-    return {"months": months, "breaks": real + run}
+    real = []
+    for bank in sorted({b["bank"] for b in breaks}):
+        run = []
+        for b in (b for b in breaks if b["bank"] == bank):
+            if run and (day(b["after"]) - day(run[-1]["before"])).days > 2:
+                real += run
+                run = []
+            run.append(b)
+            if abs(sum(r["missing"] for r in run)) < 0.011:
+                run = []
+        real += run
+    real.sort(key=lambda b: b["before"])
+    return {"months": months, "breaks": real}
 
 
 def build(csv_path: str = CSV) -> None:
@@ -146,8 +151,9 @@ def build(csv_path: str = CSV) -> None:
     if not tx:
         print("ledger.csv has no transactions yet: building the blank dashboard.")
     else:
-        inc = sum(t["amt"] for t in tx if t["amt"] > 0)
-        exp = -sum(t["amt"] for t in tx if t["amt"] < 0)
+        own = [t for t in tx if t["cat"] != "Own transfer"]  # moved between your own accounts: not income or spending
+        inc = sum(t["amt"] for t in own if t["amt"] > 0)
+        exp = -sum(t["amt"] for t in own if t["amt"] < 0)
         years = sorted({t["date"][:4] for t in tx})
         print(f"ledger.csv: {len(tx)} transactions")
         print(f"  Income {inc:,.2f}  ·  Expense {exp:,.2f}  ·  Net {inc - exp:,.2f}")
