@@ -130,10 +130,10 @@ def test_api_answers_with_cookie_header_and_host(web, cookie):
 def shows(monkeypatch):
     import app
 
-    def show(url):
+    def show(url, windows=False):
         window = types.SimpleNamespace(get_current_url=lambda: url)
         monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(windows=[window]))
-        return app.our_page()
+        return app.our_page(windows=windows)
 
     show.app = app
     return show
@@ -141,6 +141,13 @@ def shows(monkeypatch):
 
 def test_our_page_is_the_dashboard_file(shows):
     assert shows(shows.app.PAGE.as_uri() + "?app")
+
+
+def test_our_page_on_windows_reads_the_query_net_folds_into_the_path(shows):
+    # WebView2's address comes through .NET's Uri, which keeps a file: query in the path: index.html%3Fapp
+    assert shows(shows.app.PAGE.as_uri() + "%3Fapp#plan", windows=True)
+    assert not shows(shows.app.PAGE.as_uri() + "%3Fapp", windows=False)  # elsewhere that is another file's name
+    assert not shows("file:///tmp/index.html%3Fapp", windows=True)
 
 
 def test_our_page_rejects_same_file_name_in_another_folder(shows):

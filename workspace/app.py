@@ -49,17 +49,40 @@ def start_colour() -> str:
     return "#f2f2f6" if mode == "light" else "#0a080b"
 
 
-def our_page() -> bool:
+def first_page(url: str, colour: str, windows: bool = os.name == "nt") -> str:
+    """The address the window opens with: url, except on Windows. There pywebview passes it through .NET Framework's
+    System.Uri, which reads no query in a file: address: ?app became part of the file name (index.html%3Fapp) and the
+    window showed "File not found". So on Windows the window opens .app/start.html, a blank page in the window's colour
+    whose own script goes on to url (Chromium keeps the query); location.replace leaves no Back step to it."""
+    if not windows:
+        return url
+    os.makedirs(STORE, exist_ok=True)
+    start = os.path.join(STORE, "start.html")
+    with open(start, "w", encoding="utf-8") as f:
+        # url is from as_uri(): quotes, < and > arrive percent-encoded, so the JSON string can't end the script early
+        f.write(
+            f'<!doctype html><meta charset="utf-8"><style>html{{background:{colour}}}</style>'
+            f"<script>location.replace({json.dumps(url)})</script>"
+        )
+    return Path(start).as_uri()
+
+
+def our_page(windows: bool = os.name == "nt") -> bool:
     """Whether the window still shows our own page. pywebview hands the bridge to whatever page the window loads, and
     a file dropped outside a drop zone would load that file (main.tsx stops those drops; this is the backstop). The
-    paths are compared decoded: Qt reports the address decoded, as_uri() encodes spaces and Thai letters."""
+    paths are compared decoded: Qt reports the address decoded, as_uri() encodes spaces and Thai letters. Windows:
+    pywebview reads the address through .NET's Uri too (first_page), which reports the page's ?app inside the path
+    (index.html%3Fapp), so the path ends at its first ? there (a Windows file name can't hold one)."""
     from urllib.parse import unquote, urlsplit
 
     import webview
 
     shown, ours = urlsplit(webview.windows[0].get_current_url() or ""), urlsplit(PAGE.as_uri())
+    path = unquote(shown.path)
+    if windows:
+        path = path.partition("?")[0]
     same = os.path.normcase  # Windows: C:/ and c:/ name the same file
-    return shown.scheme == "file" and same(unquote(shown.path)) == same(unquote(ours.path))
+    return shown.scheme == "file" and same(path) == same(unquote(ours.path))
 
 
 class Api:
@@ -363,7 +386,7 @@ def main() -> int:
         state = window_state()
         w = webview.create_window(
             "Statement Visualizer",
-            url + "?app",
+            first_page(url + "?app", bg),
             width=state["width"],
             height=state["height"],
             maximized=state["maximized"],

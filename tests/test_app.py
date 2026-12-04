@@ -1,5 +1,7 @@
-"""app.py: one app at a time; a second launch asks the open one to come to the front instead of opening another."""
+"""app.py: one app at a time; a second launch asks the open one to come to the front instead of opening another.
+On Windows the window opens a start page first, so the ?app query survives .NET's Uri."""
 
+import json
 import os
 import time
 
@@ -28,6 +30,17 @@ def test_second_launch_raises_the_first(store):
         assert not os.path.exists(store / "raise")
     finally:
         first.close()
+
+
+def test_first_page_keeps_the_query_away_from_windows_uri(store):
+    url = "file:///C:/Users/x/Statement%20Visualizer/web/dist/index.html?app"
+    assert app.first_page(url, "#f2f2f6", windows=False) == url  # Qt and WebKit keep the query themselves
+    first = app.first_page(url, "#f2f2f6", windows=True)
+    assert first == (store / "start.html").as_uri()
+    assert "?" not in first  # .NET Framework would make it part of the file name (index.html%3Fapp)
+    page = (store / "start.html").read_text(encoding="utf-8")
+    assert f"location.replace({json.dumps(url)})" in page
+    assert "background:#f2f2f6" in page
 
 
 def test_bring_forward_restores_only_a_minimized_window():
