@@ -41,9 +41,9 @@ MANUAL = ["Date", "Description", "Category", "Amount", "Balance", "Bank"]
 TOPIC = (os.environ.get("GMAIL_TOPIC") or "").rsplit("/", 1)[-1]  # also accepts the console's full path
 SUBSCRIPTION = (os.environ.get("GMAIL_SUBSCRIPTION") or "").rsplit("/", 1)[-1]
 PROJECT = os.environ.get("GOOGLE_PROJECT_ID") or ""
-# The listener only searches recent mail (Gmail query syntax): each wake-up is cheap, and it never re-walks years of
-# history. Older mail (listener off for longer) comes in with a plain fetch (Fetch from Gmail, ./gmail.sh), which
-# searches everything.
+# The listener's per-notification fetches only search recent mail (Gmail query syntax): each wake-up is cheap, and it
+# never re-walks years of history. Its first catch-up at start is a plain fetch that searches everything, so mail that
+# came while it was off for longer than that is not missed.
 LISTEN_WINDOW = "newer_than:7d"
 UPDATED = "Dashboard updated."  # printed after a rebuild; the same text in app.py
 RECENT = ""  # added to every search; --recent (the listener's per-email fetch) sets it
@@ -178,8 +178,11 @@ def fetch(svc, seen):
             if not os.path.exists(target):
                 att = api(svc, f"/{mid}/attachments/{att_id}")
                 data = base64.urlsafe_b64decode(att["data"])
-                with open(target, "wb") as f:
+                with open(
+                    target + ".part", "wb"
+                ) as f:  # not *.pdf: a killed fetch leaves no half file for the next run
                     f.write(data)
+                os.replace(target + ".part", target)
                 downloaded.append(target)
                 print(f"  downloaded {os.path.basename(target)} ({len(data):,} bytes) from {sender}")
         seen.add(mid)
@@ -241,8 +244,16 @@ def append_manual(path, rows):
     if rows:
         old = "Bank" not in header  # a file from before the Bank column: rewrite it once with the column added
         fields = [*header, "Bank"] if old else header
-        new = old or not os.path.exists(path)
+        new = old or not os.path.exists(path) or os.path.getsize(path) == 0  # empty file: no header yet either
         out = path + ".tmp" if old else path  # a failed rewrite must leave the old file as it was
+        if not new:
+            with open(
+                path, "rb"
+            ) as f:  # a hand-edited file may end without a newline: don't glue the row onto its last
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) not in (b"\n", b"\r"):
+                    with open(path, "ab") as g:
+                        g.write(b"\r\n")
         with open(out, "w" if old else "a", newline="", encoding="utf-8-sig") as f:
             w = csv.DictWriter(f, fields)
             if new:
@@ -344,6 +355,7 @@ def listen(build):
     sub = f"{PUBSUB}/projects/{PROJECT}/subscriptions/{SUBSCRIPTION}"
     svc, renew, wait = None, 0, 5
     pending = True  # catch up first: mail may have arrived while nothing was listening
+    catch_up = True  # that first fetch searches all mail like a plain fetch: the app may have been closed for weeks
     print(f"Listening for new mail (topic {TOPIC}, subscription {SUBSCRIPTION}). Ctrl+C stops.")
     while not state["stop"]:
         try:
@@ -360,7 +372,9 @@ def listen(build):
                     # on the next email, without restarting the listener or the app window.
                     done = (
                         subprocess.run(
-                            config.script("fetch_gmail", "--recent", *([] if build else ["--no-build"]))
+                            config.script(
+                                "fetch_gmail", *([] if catch_up else ["--recent"]), *([] if build else ["--no-build"])
+                            )
                         ).returncode
                         == 0
                     )
@@ -371,7 +385,7 @@ def listen(build):
                     time.sleep(wait)
                     wait = min(wait * 2, 300)
                     continue
-                pending = False
+                pending = catch_up = False
             elif notified(svc, sub):
                 pending = True
                 # ponytail: a fixed pause, because Gmail search can lag a fresh delivery by a few seconds; a mail

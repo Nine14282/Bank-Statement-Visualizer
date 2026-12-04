@@ -193,6 +193,15 @@ def test_remove_asks_before_deleting_a_file_this_setup_did_not_add(uploaded):
     assert "a.pdf" not in welcome.FILES
 
 
+def test_a_file_deleted_outside_the_app_leaves_no_ghost_row(uploaded):
+    (uploaded / "a.pdf").unlink()  # "Open data folder", then the file manager
+    welcome.scan(quiet=True)
+    assert "a.pdf" not in welcome.FILES and "a (2).pdf" in welcome.FILES
+    welcome.FILES["gone.pdf"] = {"bank": None, "locked": True, "ok": False, "uploaded": True}  # deleted between scans
+    assert welcome.handle("/api/remove", "", b'{"name": "gone.pdf"}') == {"ok": True}
+    assert "gone.pdf" not in welcome.FILES
+
+
 def test_remove_refuses_a_name_not_in_the_folder(uploaded):
     with pytest.raises(ValueError):
         welcome.handle("/api/remove", "", b'{"name": "../workspace/ledger.csv", "confirm": true}')

@@ -64,6 +64,7 @@ def test_fetch_pages_and_skips_the_seen_one(outdir):
     assert [os.path.basename(g) for g in got] == ["aaaaaaaa_s.pdf"], got  # paged, and the seen one skipped
     assert open(got[0], "rb").read() == b"%PDF-1 x"
     assert "aaaaaaaa11" in seen
+    assert not [n for n in os.listdir(outdir) if n.endswith(".part")]  # written under .part, then moved into place
 
 
 def test_message_ids_follows_pagination():
@@ -141,6 +142,21 @@ def test_append_manual_adds_bank_column_and_skips_known_rows(old_manual):
     assert fg.append_manual(old_manual, [KB]) == 0
     with open(old_manual, encoding="utf-8-sig") as f:
         assert [r["Bank"] for r in csv.DictReader(f)] == ["Manual", "KBANK", "KTB"]
+
+
+def test_append_manual_survives_a_file_without_a_final_newline_or_header(tmp_path):
+    path = tmp_path / "manual_entries.csv"
+    path.write_bytes(
+        b"Date,Description,Category,Amount,Balance,Bank\r\n2026-01-01,lunch,Food,-50,,Manual"
+    )  # no newline
+    assert fg.append_manual(str(path), [KB]) == 1
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        assert [r["Bank"] for r in csv.DictReader(f)] == ["Manual", "KBANK"]  # not glued onto the last row
+    empty = tmp_path / "empty.csv"
+    empty.write_bytes(b"")
+    assert fg.append_manual(str(empty), [KB]) == 1
+    with open(empty, encoding="utf-8-sig", newline="") as f:
+        assert [r["Bank"] for r in csv.DictReader(f)] == ["KBANK"]  # the header is written, the row is not the header
 
 
 def test_pull_runs_one_fetch_at_a_time_and_the_second_sees_the_first_seen_list(tmp_path, monkeypatch):

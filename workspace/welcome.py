@@ -109,7 +109,10 @@ def detect(path: str) -> dict:
 def scan(quiet: bool = False) -> None:
     """Pick up PDFs that appeared in Statement/ (already known names are skipped, so this is cheap to repeat)."""
     os.makedirs(STATEMENTS, exist_ok=True)
-    for name in sorted(os.listdir(STATEMENTS)):
+    names = sorted(os.listdir(STATEMENTS))
+    for name in [n for n in FILES if n not in names]:  # deleted outside the app (Open data folder): no ghost row
+        del FILES[name]
+    for name in names:
         if name.lower().endswith(".pdf") and name not in FILES:
             FILES[name] = {**detect(os.path.join(STATEMENTS, name)), "uploaded": False}
     if quiet:
@@ -162,12 +165,18 @@ def upload(raw_name: str, data: bytes) -> dict:
 
 
 def gmail() -> dict:
+    from google.auth.exceptions import GoogleAuthError
+
     import fetch_gmail  # Google's libraries load on the first press, not at every start
 
     say("Fetching new statements from Gmail…")
     try:
         got, notices = fetch_gmail.pull(interactive=True)
-    except (SystemExit, OSError) as e:  # no keys / sign-in refused, network or Gmail API error
+    except (
+        SystemExit,
+        OSError,
+        GoogleAuthError,
+    ) as e:  # no keys / sign-in refused, offline (TransportError), Gmail error
         raise ValueError(f"Gmail: {e}") from e
     scan(quiet=True)
     for path in got:  # new this session: listed on the add page like an upload
@@ -350,7 +359,8 @@ def handle(path: str, name: str, body: bytes, server=None) -> dict | None:
             raise ValueError("Unknown file.")
         if not FILES[name]["uploaded"] and data.get("confirm") is not True:  # already imported: the page asks first
             raise ValueError("Confirm removing a statement that was already there.")
-        os.remove(os.path.join(STATEMENTS, name))
+        with contextlib.suppress(FileNotFoundError):  # already gone from the folder: just drop it from the list
+            os.remove(os.path.join(STATEMENTS, name))
         del FILES[name]
         return {"ok": True}
     if path == "/api/bank":

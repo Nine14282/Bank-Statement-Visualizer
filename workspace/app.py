@@ -126,6 +126,8 @@ class Api:
 
         if path == "/api/clear":
             stop_gmail(wait=True)  # its log is part of what gets deleted (and Windows won't delete a file open in it)
+            if GMAIL["proc"] and GMAIL["proc"].poll() is None:  # still in a long fetch: it would write the data back
+                return {"error": "Gmail is still fetching. Try again in a minute."}
         try:
             body = base64.b64decode(data or "") if path == "/api/upload" else json.dumps(data or {}).encode()
             if len(body) > welcome.MAX_PDF:
