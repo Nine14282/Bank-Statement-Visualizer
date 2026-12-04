@@ -145,8 +145,9 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
                 {suggest.map((p) => {
                   // last-90-day total when there is one, else this payee's average over the whole ledger
                   const r = recent.get(p.key)
-                  const perDay = Math.round((r ? r.amt / LOOKBACK : p.amt / span) * 100) / 100
-                  const perMo = Math.round((r ? r.amt / (LOOKBACK / 30) : (p.amt / span) * 30) * 100) / 100
+                  // a ledger shorter than the look-back divides by the days it has, not by 90
+                  const perDay = Math.round((r ? r.amt / Math.min(LOOKBACK, span) : p.amt / span) * 100) / 100
+                  const perMo = Math.round((r ? (r.amt / Math.min(LOOKBACK, span)) * 30 : (p.amt / span) * 30) * 100) / 100
                   const on = listed.has(p.key)
                   return (
                     <li key={p.key} className="flex flex-wrap items-center gap-3 px-3 py-2.5">

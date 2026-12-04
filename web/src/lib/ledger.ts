@@ -21,7 +21,14 @@ export let TX = DATA.tx
 /* ---------- your own labels: "description contains X" -> label (+ optional category), kept in this browser ---------- */
 export type Rule = { match: string; label: string; cat?: string }
 const RULES_KEY = 'ledger-label-rules'
-export const RULES: Rule[] = (() => { try { return JSON.parse(localStorage.getItem(RULES_KEY) ?? '[]') } catch { return [] } })()
+// Anything saved that isn't a list of {match, label} (hand-edited, an older shape) is dropped: a bad value here would
+// throw while the page loads, and the Custom tab where it could be fixed would never open.
+export const RULES: Rule[] = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(RULES_KEY) ?? '[]')
+    return Array.isArray(v) ? v.filter((r): r is Rule => !!r && typeof r.match === 'string' && typeof r.label === 'string') : []
+  } catch { return [] }
+})()
 // When several labels match one description the narrowest wins: the one whose text appears in the fewest rows (newest
 // on a tie), so a label for one wallet ("คนละครึ่ง") is not hidden by one for every wallet ("True Money"). Not the
 // longest text: there the Thai name is the shorter one.
@@ -55,7 +62,8 @@ export const lateNight = (t: Tx) => FUTURE.test(t.desc)
 export const descOf = (t: Tx) => t.desc.replace(FUTURE, '')
 export const LATE_NOTE = 'Paid after the bank’s nightly cut-off (about 23:00). The statement posts it early the next morning; the time shown is the payment email’s when there is one.'
 // Default text to match on: the merchant/recipient part of a payment-email row, else the whole description.
-export const merchant = (desc: string) => desc.split(' (email) ')[1] ?? desc
+// Without KTB's "~ Future Amount: 65 ~ Tran: X" tail: it holds the amount, so late-night payments to one payee would be one payee each.
+export const merchant = (desc: string) => (desc.split(' (email) ')[1] ?? desc).replace(FUTURE, '')
 export let META = DATA.meta
 export let YEARS = [...new Set(TX.map((r) => r.date.slice(0, 4)))].sort()
 export let FIRST = META.from.slice(0, 10)
@@ -148,9 +156,11 @@ export function summarize(rows: Tx[]) {
   // Opening = each account's balance before its first row; balance series = sum of every account's latest balance.
   const first = new Map<string, number>(), latest = new Map<string, number>()
   const balance: { t: number; date: string; b: number }[] = []
+  for (const r of rows) if (r.bal != null && !first.has(r.bank)) first.set(r.bank, r.bal - r.amt)
+  // A bank whose first row comes later is already worth its opening balance before it: the series must not step up then.
+  for (const [bank, b] of first) latest.set(bank, b)
   for (const r of rows) {
     if (r.bal == null) continue   // manual / payment-email rows carry no balance
-    if (!first.has(r.bank)) first.set(r.bank, r.bal - r.amt)
     latest.set(r.bank, r.bal)
     balance.push({ t: new Date(r.date.replace(' ', 'T')).getTime(), date: r.date, b: round2([...latest.values()].reduce((a, v) => a + v, 0)) })
   }
@@ -175,6 +185,7 @@ export type Summary = ReturnType<typeof summarize>
 
 /* ---------- spend rate (฿/day per month inside a date range) ---------- */
 const NOT_SPEND = new Set(['Cash withdrawal', 'Lent out', 'Stock investment'])  // own money moving, not consumed
+const NOT_EARNED = new Set(['Cash deposit', 'Loan repaid to me', 'Stock return'])  // the same money coming back: not income
 const utcDay = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5
 export const daysBetween = (a: string, b: string) => utcDay(b) - utcDay(a)
 export const addDays = (d: string, n: number) => new Date((utcDay(d) + n) * 864e5).toISOString().slice(0, 10)
@@ -190,21 +201,23 @@ export function monthsBack(n: number) {
   return `${y}-${String(m).padStart(2, '0')}-01`
 }
 
-export type RateRow = { days: number; spend: number; inc: number; out: number; rate: number }
+// earn: income without the money coming back (cash deposited, a loan repaid, a stock sold) unless cash counts as spending.
+export type RateRow = { days: number; spend: number; inc: number; earn: number; out: number; rate: number }
 
 export function rateRow(a: string, b: string, cash: boolean): RateRow {
-  let spend = 0, inc = 0, out = 0
+  let spend = 0, inc = 0, earn = 0, out = 0
   for (const t of TX) {
     const d = t.date.slice(0, 10)
     if (d < a || d > b || t.cat === OWN) continue
-    if (t.amt > 0) inc += t.amt
+    if (t.amt > 0) { inc += t.amt; if (cash || !NOT_EARNED.has(t.cat)) earn += t.amt }
     else { out -= t.amt; if (cash || !NOT_SPEND.has(t.cat)) spend -= t.amt }
   }
   const days = utcDay(b) - utcDay(a) + 1
-  return { days, spend, inc, out, rate: spend / days }
+  return { days, spend, inc, earn, out, rate: spend / days }
 }
 
 export function rateTable(from: string, to: string, cash: boolean) {
+  if (from < FIRST) from = FIRST  // nor the days before the first record
   const end = to < LAST ? to : LAST  // never count days after the last record as zero spending
   // "Usual" = median ฿/day of the calendar months before the range
   const before = new Set(TX.filter((t) => t.date < from.slice(0, 8) + '01').map((t) => t.date.slice(0, 7)))  // not From's own month
@@ -225,10 +238,13 @@ export function rateTable(from: string, to: string, cash: boolean) {
 
 // "How long will my money last" (Predict): money as of LAST at `rate` ฿/day runs out on LAST + bal/rate; the days
 // left count from today, `stale` days after LAST. A rate of 0 or less never runs out (days null, until '—').
-export const runway = (bal: number, rate: number, stale: number, last: string) => ({
-  days: bal <= 0 ? 0 : rate > 0 ? Math.max(0, Math.floor(bal / rate) - stale) : null,
-  until: bal <= 0 ? last : rate > 0 ? addDays(last, Math.floor(bal / rate)) : '—',
-})
+// A rate so small it lasts over 100 years counts as never (it would overflow the date).
+export const runway = (bal: number, rate: number, stale: number, last: string) => {
+  const d = rate > 0 ? Math.floor(bal / rate) : Infinity
+  return bal <= 0 ? { days: 0, until: last }
+    : d > 36500 ? { days: null, until: '—' }
+    : { days: Math.max(0, d - stale), until: addDays(last, d) }
+}
 
 export const pctOf = (o: number, i: number) => (i > 0 ? ((o / i) * 100).toFixed(0) + '%' : '—')
 export const idx = (r: number, usual: number | null) => (usual ? r / usual : null)

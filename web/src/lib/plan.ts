@@ -14,7 +14,7 @@ const load = (): PlanItem[] => {
   try {
     const s = JSON.parse(localStorage.getItem(STORE) ?? 'null')
     if (Array.isArray(s)) return SEED.length ? SEED : s   // saved before the wizard existed
-    if (s?.base === BASE) return s.items
+    if (s?.base === BASE && Array.isArray(s.items)) return s.items
   } catch { /* unreadable: start from the seed */ }
   return SEED
 }

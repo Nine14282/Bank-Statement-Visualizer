@@ -122,10 +122,12 @@ export function Pager({ label, page, per, total, onTurn }: { label: string; page
   )
 }
 
-export function TxTable({ rows, caption, term, onTerm }: { rows: Tx[]; caption: string; term: string; onTerm: (t: string) => void }) {
+export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[]; caption: string; term: string; onTerm: (t: string) => void; resetKey: number }) {
   const desktop = useDesktop()
   const [sel, setSel] = useState<Tx | null>(null)
   const [filter, setFilter] = useState<'all' | 'in' | 'out'>('all')
+  const [reset, setReset] = useState(resetKey)   // a payee's "Show" from outside: back to All, or its rows could be filtered away
+  if (reset !== resetKey) { setReset(resetKey); setFilter('all') }
   const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 }>({ key: 'date', dir: -1 })
   const [page, setPage] = useState(1)
   // back to one page whenever the list itself changes (adjusting state during render, no extra effect pass); also when

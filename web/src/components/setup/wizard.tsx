@@ -9,7 +9,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { bankName } from '@/lib/banks'
 import { baht } from '@/lib/ledger'
-import { expectedFor, newId, type PlanItem } from '@/lib/plan'
+import { expectedFor, newId, usePlan, type PlanItem } from '@/lib/plan'
 import { APP, EASE, HOSTED, OPEN_APP, bridge, cn } from '@/lib/utils'
 
 // Setup: the app's first run (App.tsx, mode="setup", in the window or the browser app at ?web), Settings over the
@@ -70,15 +70,16 @@ export function Wizard({ mode, onClose }: {
   const [step, setStep] = useState(0)
   const [st, setSt] = useState<State | null>(null)
   const [error, setError] = useState('')
-  const [plan, setPlan] = useState<PlanItem[]>([])
+  const [shownPlan] = usePlan()   // over the dashboard (Settings) the Spending step starts from the list it shows, edits and all
+  const [plan, setPlan] = useState<PlanItem[]>(onClose ? shownPlan : [])
   const [result, setResult] = useState<{ ok: boolean; log?: string; dashboard?: string } | null>(null)
   const [building, setBuilding] = useState(false)
   const [progress, setProgress] = useState<Progress>({ stage: 'start', done: 0, total: 0 })
 
   const refresh = useCallback(() => api('/api/state').then((s: State) => setSt(s)).catch((e) => setError(e.message)), [setError])
   useEffect(() => {
-    api('/api/state').then((s: State) => { setSt(s); setPlan(s.plan ?? []) }).catch((e) => setError(e.message))
-  }, [])
+    api('/api/state').then((s: State) => { setSt(s); if (!onClose) setPlan(s.plan ?? []) }).catch((e) => setError(e.message))
+  }, [onClose])
 
   const files = st?.files ?? []
   const lockedBanks = [...new Set(files.filter((f) => f.locked && f.bank).map((f) => f.bank!))]
@@ -92,14 +93,17 @@ export function Wizard({ mode, onClose }: {
     : name === 'Passwords' ? (files.some((f) => !f.ok) ? 'Unlock every bank to continue' : '')
     : name === 'Spending' ? 'Optional: you can skip this' : ''
 
-  const go = (d: number) => { setError(''); setStep((s) => s + d) }
+  const go = (d: number) => { setError(''); setResult(null); setStep((s) => s + d) }   // a failed build's log doesn't outlive the fix
   // Esc goes back to the dashboard, like the Dashboard button (only over it: onClose). Not while files upload or the
   // update builds, nor after it worked (the page reloads by itself then). A popover or menu closes first: Base UI stops
   // its Esc before it reaches the window.
   const closable = !!onClose && !building && !uploading && !result?.ok
   useEffect(() => {
     if (!closable) return
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) onClose!() }
+    // Not from a text field: Esc there belongs to the field (a datalist, autofill), and what was typed would be lost.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !(e.target as HTMLElement | null)?.closest?.('input, textarea, select')) onClose!()
+    }
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
   }, [closable, onClose])
@@ -133,7 +137,7 @@ export function Wizard({ mode, onClose }: {
 
   const body: ReactNode = {
     Welcome: null,   // the full-screen Hero, rendered below
-    Statements: <Statements key="s" add={add} api={api} st={st} refresh={refresh} onError={setError} onBusy={setUploading} />,
+    Statements: <Statements key="s" add={add} api={api} st={st} refresh={refresh} onError={setError} onBusy={(d) => setUploading((n) => Math.max(0, n + d))} />,
     Passwords: <Passwords key="p" api={api} st={st} banks={lockedBanks} refresh={refresh} />,
     Spending: <Spending key="e" plan={plan} setPlan={setPlan} />,
     Finish: <Finish key="f" add={add} settings={!!onClose} building={building} progress={progress} result={result} retry={finish}
@@ -266,14 +270,14 @@ function Statements({ add, api, st, refresh, onError, onBusy }: {
     const bad = pdfs.filter((f) => !/\.pdf$/i.test(f.name))
     if (bad.length) onError(`${bad.map((f) => f.name).join(', ')}: only PDF statements can be added.`)
     const good = pdfs.filter((f) => /\.pdf$/i.test(f.name))
-    setBusy(good.map((f) => f.name))
+    setBusy((b) => [...b, ...good.map((f) => f.name)])   // add and take away: another drop or a Gmail fetch may overlap this one
     onBusy(good.length)
     for (const f of good) {
       try { await api(`/api/upload?name=${encodeURIComponent(f.name)}`, f, true) }
       catch (e) { onError(`${f.name}: ${(e as Error).message}`) }
     }
-    setBusy([])
-    onBusy(0)
+    setBusy((b) => b.filter((n) => !good.some((f) => f.name === n)))
+    onBusy(-good.length)
     await refresh()
   }
   // The add page lists only what's new, or locked with no bank known (pick one to unlock it); the rest, including a
@@ -346,7 +350,7 @@ function Statements({ add, api, st, refresh, onError, onBusy }: {
 
 // Fetch from Gmail: the Statements step, and the Gmail settings once saved. The first press signs in to Google.
 function GmailFetch({ api, refresh, onError, onBusy }: {
-  api: Api; refresh: () => Promise<void>; onError: (m: string) => void; onBusy?: (n: number) => void
+  api: Api; refresh: () => Promise<void>; onError: (m: string) => void; onBusy?: (change: number) => void   // +n when n things start, −n when they end
 }) {
   const [mail, setMail] = useState<'' | 'busy' | string>('')   // idle, fetching, or what it found
   const fetchMail = async () => {
@@ -359,7 +363,7 @@ function GmailFetch({ api, refresh, onError, onBusy }: {
         : 'Gmail: nothing new.')
     }
     catch (e) { setMail(''); onError((e as Error).message) }
-    onBusy?.(0)
+    onBusy?.(-1)
     await refresh()
   }
   return (

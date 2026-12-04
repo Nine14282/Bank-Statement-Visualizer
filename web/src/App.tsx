@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { CategoryCard } from '@/components/ledger/categories'
 import { CustomTab } from '@/components/ledger/custom'
@@ -68,9 +68,12 @@ function Ledger({ theme, onAdd, onSettings, inert }: {
   const tx = useLedger()   // a rebuild swaps the data in place (main.tsx): no reload, scroll and state kept
   const rows = useMemo(() => (year === 'all' ? tx : tx.filter((r) => r.date.startsWith(year))), [year, tx])
   const [seen, setSeen] = useState(() => new Set([tab]))
-  // Stable (reads the tab from the hash), so the memoised Dashboard doesn't re-render on a tab change.
+  // Stable (reads the tab from a ref, not the hash: "Skip to content" changes the hash without changing the tab), so
+  // the memoised Dashboard doesn't re-render on a tab change.
+  const shown = useRef(tab)
   const setTab = useCallback((t: Tab) => {
-    if (t === hashTab()) return
+    if (t === shown.current) return
+    shown.current = t
     location.replace(t === 'dashboard' ? '#' : `#${t}`)
     setTabState(t)
     setSeen((s) => (s.has(t) ? s : new Set(s).add(t)))
@@ -88,7 +91,7 @@ function Ledger({ theme, onAdd, onSettings, inert }: {
         <span className="glow top-16 left-1/4 size-96 bg-brand" />
         <span className="glow top-40 right-0 size-80 bg-expense [animation-delay:-7s]" />
       </div>
-      <a href="#main" className="sr-only z-50 rounded-full bg-brand px-4 py-2 text-sm text-white focus:not-sr-only focus:fixed focus:top-3 focus:left-3">Skip to content</a>
+      <a href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }} className="sr-only z-50 rounded-full bg-brand px-4 py-2 text-sm text-white focus:not-sr-only focus:fixed focus:top-3 focus:left-3">Skip to content</a>
       <TopBar rows={rows} year={year} tab={tab} onTab={setTab} theme={theme} onAdd={onAdd} onSettings={onSettings} />
       <main id="main" tabIndex={-1} className="relative mx-auto w-full max-w-[90rem] space-y-10 px-4 pb-28 sm:px-6 md:pb-14 md:pl-24 lg:pr-8">
         {seen.has('dashboard') && <div className={pane('dashboard')}>
@@ -123,6 +126,9 @@ function Dashboard({ rows, year, setYear, term, setTerm, plan, onTab }: {
   rows: Tx[]; year: string; setYear: (y: string) => void; term: string; setTerm: (t: string) => void; plan: PlanItem[]; onTab: (t: Tab) => void
 }) {
   const onPlan = useCallback(() => onTab('plan'), [onTab])
+  // A payee's "Show" searches for it: the table's Income/Expense filter must not hide its rows (TxTable resets on resetKey).
+  const [showKey, setShowKey] = useState(0)
+  const showPayee = useCallback((t: string) => { setTerm(t); setShowKey((n) => n + 1) }, [setTerm])
   // The first paint is the top of the page (greeting, wallet, overview); the rest mounts right after it. Styling the
   // whole page up front kept the window blank for ~2 s in WebKitGTK.
   const later = useAfterPaint()
@@ -156,7 +162,7 @@ function Dashboard({ rows, year, setYear, term, setTerm, plan, onTab }: {
         {later && <>
           <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
             <Reveal className={fill} delay={0.12}><MonthSpend plan={plan} onPlan={onPlan} /></Reveal>
-            <Reveal className={fill} delay={0.18}><Payees rows={rows} onShow={setTerm} /></Reveal>
+            <Reveal className={fill} delay={0.18}><Payees rows={rows} onShow={showPayee} /></Reveal>
           </div>
           <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
             <Reveal className={fill}><RecentTx rows={rows} /></Reveal>
@@ -176,7 +182,7 @@ function Dashboard({ rows, year, setYear, term, setTerm, plan, onTab }: {
 
         <Reveal><SpendRateCard /></Reveal>
         <Reveal><PredictCard /></Reveal>
-        <Reveal><TxTable rows={rows} caption={`${s.n} transactions · ${range}`} term={term} onTerm={setTerm} /></Reveal>
+        <Reveal><TxTable rows={rows} caption={`${s.n} transactions · ${range}`} term={term} onTerm={setTerm} resetKey={showKey} /></Reveal>
       </>}
     </>
   )

@@ -24,6 +24,7 @@ function useToday() {
 
 const WINDOWS: [number, string][] = [[-1, 'This month'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [0, 'All']]
 const SCENARIOS = [0.5, 0.75, 1, 1.25, 1.5]
+const perDay = (n: number) => (n < 0 ? '−' : '') + baht(n)   // baht() drops the sign; a negative net rate is income
 
 export function Predict() {
   const [days, setDays] = useState(30)
@@ -39,7 +40,7 @@ export function Predict() {
   const today = real > LAST ? real : LAST
   const start = days < 0 ? today.slice(0, 8) + '01' : days ? addDays(today, 1 - days) : FIRST
   const t = rateRow(start > FIRST ? start : FIRST, today, cash)
-  const rate = (net ? t.spend - t.inc : t.spend) / t.days  // ฿/day leaving the account
+  const rate = (net ? t.spend - t.earn : t.spend) / t.days  // ฿/day leaving the account (negative: more comes in than goes out)
   const stale = daysBetween(LAST, today)  // days since the newest record
   const left = (r: number) => runway(now.bal, r, stale, LAST).days   // null = never runs out
   const until = (r: number) => runway(now.bal, r, stale, LAST).until
@@ -82,7 +83,7 @@ export function Predict() {
             </div>
             <div>
               <div className="eyebrow">{net ? 'Net burn' : 'Spending'} / day</div>
-              <div className="display mt-1 text-3xl">{baht(rate)}</div>
+              <div className="display mt-1 text-3xl">{perDay(rate)}</div>
               <div className="text-xs text-muted-foreground">over {t.days} day{t.days === 1 ? '' : 's'} up to {today}</div>
             </div>
             <div>
@@ -110,7 +111,7 @@ export function Predict() {
                   return (
                     <TableRow key={m} className={cn(m === 1 && 'font-semibold')}>
                       <TableCell>{m === 1 ? 'Same as now' : m < 1 ? `${Math.round((1 - m) * 100)}% less` : `${Math.round((m - 1) * 100)}% more`}</TableCell>
-                      <TableCell className="num text-right">{baht(rate * m)}</TableCell>
+                      <TableCell className="num text-right">{perDay(rate * m)}</TableCell>
                       <TableCell className="num text-right">{d == null ? '∞' : `${d} day${d === 1 ? '' : 's'}`}</TableCell>
                       <TableCell className="num text-right">{until(rate * m)}</TableCell>
                     </TableRow>

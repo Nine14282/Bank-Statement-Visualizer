@@ -45,6 +45,30 @@ describe('rateTable', () => {
   })
 })
 
+describe('merchant', () => {
+  it('drops the Future Amount tail, which holds the amount, and keeps the payee', () => {
+    expect(L.merchant('จ่ายค่าสินค้า/บริการ SHOP ~ Future Amount: 65 ~ Tran: MORPSW')).toBe('จ่ายค่าสินค้า/บริการ SHOP')
+    expect(L.merchant('Bill (email) SHOP')).toBe('SHOP')
+  })
+})
+
+describe('rateTable before the first record', () => {
+  // The range may start before the ledger does (6 mo / 12 mo on a 2-month ledger): those days are not zero spending.
+  it('starts at the first record', () => {
+    L.setData({ meta: meta('2026-03-01', '2026-03-10'), tx: Array.from({ length: 10 }, (_, i) => T(`${L.addDays('2026-03-01', i)} 12:00`, -100)) })
+    const r = L.rateTable('2025-10-01', '2026-03-10', false)
+    expect([r.months.length, r.total.days, r.total.rate, r.own]).toEqual([1, 10, 100, true])
+  })
+})
+
+describe('rateRow earn', () => {
+  // Money coming back (cash deposited, a loan repaid) is not income for the net rate unless cash counts as spending.
+  it('leaves out the mirror of what NOT_SPEND leaves out, unless cash counts', () => {
+    L.setData({ meta: meta('2026-01-01', '2026-01-02'), tx: [T('2026-01-01 10:00', -100, 'shop'), T('2026-01-02 10:00', 5000, 'friend', 'Loan repaid to me')] })
+    expect([L.rateRow('2026-01-01', '2026-01-02', false).earn, L.rateRow('2026-01-01', '2026-01-02', true).earn]).toEqual([0, 5000])
+  })
+})
+
 describe('thisMonth', () => {
   // Payees on the plan are a part of what was spent, so cash, lending and stocks count in neither.
   it('planned never exceeds spent; Lent out counts in neither', () => {
@@ -59,6 +83,13 @@ describe('thisMonth', () => {
 describe('summarize', () => {
   // Own transfers left out, months by the row's own date (31 Dec 23:59 stays in December), opening per bank, money now
   // = last printed balance + later notices without one; a Manual (cash) row is spending but no account.
+  it('balance series does not step up when a later bank starts', () => {
+    L.setData({ meta: meta('2026-01-01', '2026-02-01'), tx: [T('2026-01-01 10:00', 100, 'a', 'Salary', 'KTB', 1100), T('2026-02-01 10:00', 100, 'b', 'Salary', 'KBANK', 600)] })
+    const s = L.summarize(L.TX)   // KTB opens at 1000, KBANK at 500: 1000 + 500 before either row
+    expect(s.open).toBe(1500)
+    expect(s.balance.map((p) => p.b)).toEqual([1600, 1700])
+  })
+
   it('totals, months, opening and closing balance', () => {
     L.setData({ meta: meta('2025-12-31', '2026-01-04'), tx: [
       T('2025-12-31 23:59', 1000, 'salary', 'Salary', 'KTB', 6000), T('2026-01-01 00:00', -200, 'shop', 'Bill / purchase', 'KBANK', 1800),
@@ -87,6 +118,9 @@ describe('runway', () => {
     expect(L.runway(1000, 100, 2, '2026-01-10')).toEqual({ days: 8, until: '2026-01-20' })
     expect(L.runway(0, 100, 2, '2026-01-10')).toEqual({ days: 0, until: '2026-01-10' })
   })
+  it('a rate so small it overflows the date never runs out', () => {
+    expect(L.runway(100000, 0.0003, 0, '2026-01-10')).toEqual({ days: null, until: '—' })
+  })
   it('never runs out at rate 0', () => {
     expect(L.runway(1000, 0, 2, '2026-01-10')).toEqual({ days: null, until: '—' })
   })
@@ -98,5 +132,14 @@ describe('pageItems', () => {
     expect(L.pageItems(5, 10, 1)).toEqual([1, '…', 4, 5, 6, '…', 10])
     expect(L.pageItems(2, 10, 0)).toEqual([1, 2, '…', 10])
     expect(L.pageItems(3, 4, 1)).toEqual([1, 2, 3, 4])
+  })
+})
+
+describe('saved labels that are not a list', () => {
+  // Hand-edited or older values in localStorage must not stop the page from loading.
+  it.each(['null', '{}', '[null]', '[{"match":5}]'])('%s gives no rules', async (saved) => {
+    vi.resetModules()
+    vi.stubGlobal('localStorage', { getItem: () => saved, setItem() {} })
+    expect((await import('./ledger')).RULES).toEqual([])
   })
 })
