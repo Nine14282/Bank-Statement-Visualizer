@@ -41,7 +41,7 @@ changes, update this file to match. Read it before you add or restyle a screen.
   | `lg` (1024px) | Two-column rows; `TxTable` shows the table, otherwise cards |
   | `xl` | Three-column categories |
 
-- Touch targets are 44px: `size-11`, `pointer-coarse:min-h-11`, or an enlarged hit area (`after:-inset-2.5`) on
+- Touch targets are 44px: `size-11`, `pointer-coarse:min-h-11`, or an enlarged hit area (`after:-inset-3`) on
   small icons.
 - The setup wizard is one screen per step and the page itself never scrolls (`h-dvh`). Long content scrolls inside
   the step's `Frame` card. Add statements opens the same wizard in add mode over the dashboard (App.tsx,
@@ -100,7 +100,7 @@ Tokens live in `web/src/index.css`. Use them as Tailwind classes (`bg-card`, `te
 | `--expense` | expense series/data (coral) | `oklch(0.73 0.17 40)` | `oklch(0.65 0.19 40)` |
 | `--pos` | positive amount, good status (green) | `oklch(0.76 0.16 155)` | `oklch(0.46 0.14 150)` |
 | `--neg` | negative amount, bad status, warnings (red) | `oklch(0.72 0.16 25)` | `oklch(0.55 0.2 27)` |
-| `--ring` | focus ring | `oklch(0.6 0.2 295)` | `oklch(0.708 0 0)` |
+| `--ring` | focus ring | `oklch(0.6 0.2 295)` | `oklch(0.6 0.2 295)` |
 
 ### Rules
 
@@ -181,7 +181,8 @@ single file. **No CDN or Google Fonts links**: the page must open offline from `
   `@custom-variant dark (&:is(.dark *))`; each base block in `index.css` sets `color-scheme` so native controls follow.
 - **Live update of the built file:** each build writes `dist/version.js` and `dist/data.js`. Nothing polls: in the
   app window, `app.py` calls `window.__ledgerUpdate()` after a Gmail rebuild and the page swaps the data in place
-  (`main.tsx`). A browser tab needs a reload.
+  (`main.tsx`). A browser tab needs a reload. Saving a label or “not spending” re-derives everything in place
+  (`saveRules` in `lib/ledger.ts`): year, search, page and an open drawer stay.
 - **shadcn CLI:** after `npx shadcn add`, check the imports. It once emitted `from "cn"`; rewrite those to
   `@/lib/utils`.
 
@@ -206,7 +207,7 @@ single file. **No CDN or Google Fonts links**: the page must open offline from `
   - an initials circle on `var(--brand)`.
 
   Icon buttons are 44px circles: `bg-card`, `border`, muted icon.
-- **`Nav`** is a floating rounded-full rail at the left edge on `md`+ and a bottom bar on phones. It uses 44px round
+- **`Nav`** is a floating rounded-full rail at the left edge on `md`+ and a bottom bar on phones (there each icon has its name under it: touch has no tooltips). It uses 44px round
   buttons, a sliding `bg-brand` pill and a `Tip` (shadcn `Tooltip`) for each label.
 
 ### Surfaces
@@ -245,6 +246,9 @@ single file. **No CDN or Google Fonts links**: the page must open offline from `
     line ringed in the card colour at "expected by today" (labelled under it); fill past the line is `--neg`, and the
     pill and sentence give the amount over, or saved (`--pos`);
   - thin category bars (`h-1`, `scaleX`, fading opacity down the list).
+- **Month story** (`spend-rate.tsx`): a month's row in the spend-rate table opens a panel under it (one at a time,
+  chevron button with `aria-expanded`): one sentence, What changed, Biggest payments, See all. It is `sticky left-0
+  w-[100cqw]`, so it fits the card while the table scrolls sideways on a phone.
 - **Tables:** shadcn `Table` in a `rounded-lg border` wrapper, mono-caps headers, right-aligned `.num` cells.
   `TxTable` mounts **either** the table (`lg`+) **or** the card list (`useSyncExternalStore` + `matchMedia`), never
   both, at 15 rows per page. Long lists page with the shared `Pager` (`tx-table.tsx`, built on `pageItems` in
@@ -288,6 +292,11 @@ adding any other shadcn component, check that `index.css` still has the tokens i
 - skip link;
 - one global `:focus-visible` ring (`--ring`);
 - `cursor: pointer` on every clickable role;
+- focus never falls back to the page's top: a wizard step focuses its title, a control that goes away hands the focus to
+  its container (`park` in `lib/utils.ts`) or to the line that replaces it (**Undo**), closing a panel returns to its button;
+- submit buttons stay enabled and the browser's own validation points at the field to fix (`required`, `pattern`); a
+  busy button is `aria-disabled`, not `disabled`;
+- leaving a wizard step with something typed but not saved asks first (`useDraft`);
 - ARIA roles on custom controls (`radiogroup`/`radio` + `aria-checked`, `tablist`/`tab`, `aria-current`);
 - `aria-label` on icon buttons;
 - text alternatives for charts;
@@ -313,7 +322,8 @@ skill suggests, **this file's tokens and fonts win**. Ignore palettes or font pa
 **Visual checks:** use `cd web && npm run dev` (it shows your data; `npm run preview` serves the prebuilt page, which
 has none, so it shows the empty state) and the claude-in-chrome
 tools. The test tabs share the real browser profile, so save and restore these localStorage keys rather than
-deleting them: `ledger-label-rules`, `ledger-expected-spending`, `ledger-theme`, `ledger-seen-rows`, `mui-mode`.
+deleting them: `ledger-label-rules`, `ledger-not-spending`,
+`ledger-expected-spending`, `ledger-theme`, `ledger-seen-rows`, `mui-mode`.
 Check both themes and a phone width.
 
 ## Known gaps

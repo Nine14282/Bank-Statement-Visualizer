@@ -170,6 +170,13 @@ Also, if you used them: remove the Gmail access at <https://myaccount.google.com
 `systemctl --user disable --now statement-gmail`, and clear the dashboard's site data in any browser you opened
 `Dashboard.html` in.
 
+## Payments that aren't spending
+
+Money that left the bank but wasn't spent (paid for a friend, a deposit you get back): open the transaction and press
+**Don't count this one as spending**, or tick **Don't count as spending** on the payee in **Custom Your Transaction** for
+every payment to them. It leaves the spend rate, "Spent this month" and "How long will my money last"; Expenses still
+shows it, because the money did leave the bank.
+
 ## Personal settings
 
 Optional, in the settings file `.env` in the project folder (on Windows, in the program's folder). Blank means off; changes apply at the
@@ -184,8 +191,9 @@ next update.
 | `LEDGER_STOCK_REF` | your investment account → "Stock investment / Stock return" |
 | `KTB_PW`, `KBANK_PW` | the PDF passwords (what *Remember* saves) |
 
-Spending with no bank record: `workspace/manual_entries.csv`, header `Date,Description,Category,Amount,Balance`, rows
-like `2026-01-31 14:05,Lunch,Food,-120,` (Balance blank, spending negative).
+Just one or two new transactions? **Add statements → Add one transaction by hand** (money in or out, a bank or cash),
+then update. Useful for money in, which the banks don't email about. Pick the right account: when a statement or Gmail
+brings the same payment later, it is counted once. They are kept in `workspace/manual_entries.csv`.
 
 ## Terminal commands (optional)
 
@@ -209,7 +217,7 @@ You never need these to use the app.
 ```
 Statement/                    your PDFs
 workspace/ledger.csv          the merged ledger
-workspace/manual_entries.csv  hand-typed spends + Gmail payment rows
+workspace/manual_entries.csv  hand-typed transactions + Gmail payment rows
 workspace/expected.json       expected spending
 workspace/token.json          Gmail login (secret)
 workspace/.cache/             statements already read
