@@ -536,7 +536,8 @@ def data_files(in_app=False):
     # web/src/data: the dev server's copy, which the build never writes (and the folder may be someone else's there)
     data += [
         p
-        for p in ([] if FROZEN else [os.path.join("web", "src", "data")]) + [os.path.join("web", "dist", "index.html")]
+        for p in ([] if FROZEN else [os.path.join("web", "src", "data")])
+        + [os.path.join("web", "dist", n) for n in ("index.html", "data.js")]
         if os.path.exists(p)
     ]
     return data
