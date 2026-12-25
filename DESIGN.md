@@ -50,22 +50,25 @@ changes, update this file to match. Read it before you add or restyle a screen.
 
 ### Motion
 
-The library is Motion (`motion/react`), wrapped in `<MotionConfig reducedMotion="user">` (`main.tsx`).
+Plain CSS, no animation library (Motion was removed in 2026-12: 124 KB).
 
-- **Easing:** `EASE = [0.16, 1, 0.3, 1]` (`lib/utils.ts`), a fast start with a long settle. Use it for every tween.
+- **Easing:** `ease-settle` (`cubic-bezier(0.16, 1, 0.3, 1)`, `index.css`), a fast start with a long settle. Use it for every
+  tween; `ease-spring` only for the wallet's fan.
 - **Entrances:** `Reveal` (`components/ledger/motion.tsx`) fades and lifts content 18px over 0.45s the first time it
   scrolls into view. Use `now` for above-the-fold content. Stagger siblings with `delay` 0.06–0.18.
 - **Figures:** headline numbers show their final value straight away; no count-up.
 - **Selection:** the picked option is lit in place, with no slide between options (Nav, page tabs, `Segmented`, the
-  payee ring, the Custom tab list). Only the setup wizard's step marker still slides (`layoutId`).
-- **Swaps:** use `AnimatePresence mode="wait"`. Chart views use a 0.15s fade; wizard steps slide x ±24px over 0.25s.
+  payee ring, the Custom tab list, the setup wizard's step marker).
+- **Swaps:** a React `key` that changes plus `.enter` (`index.css`; `--dx`, `--dy`, `--turn`, `--zoom` set where it comes from).
+  The new content enters, the old one just goes: no exit animations. Chart views fade for 0.15s; wizard steps slide in
+  from x ±24px over 0.25s.
 - **Micro-interactions:** `hover:-translate-y-0.5` on round links, `active:scale-95` on buttons, and brighten on hover
   (`hover:brightness-110`).
-- **CSS keyframes** (in `index.css`): `.bar-in` (filled bar grows from the left), `.tx-new` (new-row highlight), `.hero-glow`
+- **New rows in a live update:** the others glide to their new place (`usePushDown`, `tx-table.tsx`; also Recent transactions).
+- **CSS keyframes** (in `index.css`): `.enter`, `.bar-in` (filled bar grows from the left), `.tx-new` (new-row highlight), `.hero-glow`
   (18s drift).
 - **Reduced motion:** every CSS animation has a `prefers-reduced-motion` off-switch. Animate transforms and opacity only.
-- **Charts:** no draw-in; every Recharts series has `isAnimationActive={false}` (its animation re-renders the SVG every
-  frame, about half the page's script work on load).
+- **Charts:** no draw-in.
 - **Desktop app window:** animates like the browser, and follows the OS reduced-motion setting the same way. (It
   used to skip every animation and force reduced motion: chosen under WebKitGTK, which stuttered on them; Qt's
   Chromium doesn't, so they came back in 2026-10.) Add statements opens the add
@@ -167,10 +170,10 @@ single file. **No CDN or Google Fonts links**: the page must open offline from `
 |---|---|
 | Build | Vite 8 + `vite-plugin-singlefile` → one self-contained page with no data, `web/prebuilt/index.html` (committed); `workspace/build_dashboard.py` writes the ledger into its `#ledger-data` tag → `web/dist/index.html`. Users need no Node |
 | UI | React 19, TypeScript 6 |
-| Styling | Tailwind v4, CSS-first (`@theme inline` in `index.css`, no `tailwind.config`), `cn()` = clsx + tailwind-merge |
+| Styling | Tailwind v4, CSS-first (`@theme inline` in `index.css`, no `tailwind.config`), `cn()` = clsx. Nothing resolves conflicts: a class that must beat one of a `components/ui` component's own gets a trailing `!` (`<Card className="p-2!">`) |
 | Components | shadcn/ui (CLI v4 run on demand via `npx shadcn@latest`; its CSS vendored as `src/shadcn.css`), style `base-nova` on **Base UI** (`@base-ui/react`, not Radix), base colour neutral, `class-variance-authority` |
-| Motion | Motion 14 (`motion/react`) |
-| Charts | Recharts 3 inside shadcn `ChartContainer` (`components/ui/chart.tsx`) |
+| Motion | CSS transitions and keyframes (`index.css`) |
+| Charts | Hand-written SVG (`components/ledger/charts.tsx`; ticks and curves in `lib/chart.ts`, tested) |
 | Icons | `lucide-react` only |
 | Lint / types | `oxlint`, `tsc -b` (no UI tests) |
 
@@ -260,13 +263,13 @@ single file. **No CDN or Google Fonts links**: the page must open offline from `
 
 These live in `charts.tsx`.
 
-- Wrap every chart in `ChartContainer`, with `ChartConfig` colours set to tokens (`var(--income)`,
-  `var(--expense)`).
-- Axes: no axis lines or tick lines. Use `CartesianGrid vertical={false} strokeDasharray="3 6"` and mono 11px ticks.
+- Colours are tokens (`var(--income)`, `var(--expense)`). `useSize` draws each chart at its size on screen, so text and
+  strokes never stretch; `useHover` handles mouse, touch and the arrow keys.
+- Axes: no axis lines or tick lines. Use horizontal grid lines only (dash `3 6`), round ticks (`niceTicks`) and mono 11px labels.
   Axis money is compact (`฿5.5k`).
-- Series differ by more than colour: income is solid, expense dashed (`7 5`), each with a gradient fill from 0.28 to 0.
+- Series differ by more than colour: income is solid, expense dashed (`7 5`), each with a gradient fill from 0.17 to 0.
   The active dot is ringed in `var(--card)`.
-- Tooltips are custom, using the `tipBox` style: `rounded-2xl border bg-popover/95 backdrop-blur shadow-xl`, with an
+- Tooltips sit low beside the point: `rounded-2xl border bg-popover/95 backdrop-blur shadow-xl`, with an
   `.eyebrow` title.
 - Every chart gets `role="img"` and an `aria-label` that sums up the data.
 - `DailyBars`: muted bars (24% `--expense`). The hovered bar, or else the peak, gets a gradient and a date pill that
@@ -281,9 +284,10 @@ These live in `charts.tsx`.
 
 ### Installed shadcn components
 
-Only the ones in use are kept: `badge`, `button`, `card`, `chart`, `input`, `popover`, `sheet`, `table`,
+Only the ones in use are kept: `badge`, `button`, `card`, `input`, `popover`, `sheet`, `table`,
 `toggle-group` (+ `toggle`, which it imports), `tooltip`. The CLI adds the npm package `cn` to package.json when it adds
-a component: uninstall it. The nav and page tabs are custom, so don't add shadcn `Sidebar` / `Tabs`. Before
+a component: uninstall it. In `button`, `badge` and `toggle` the classes a variant or size replaces were moved out of the base
+(no tailwind-merge): do the same for a new or regenerated component. The nav and page tabs are custom, so don't add shadcn `Sidebar` / `Tabs`. Before
 adding any other shadcn component, check that `index.css` still has the tokens it uses: the `sidebar-*` and
 `chart-1`…`chart-5` tokens were removed.
 
