@@ -21,7 +21,7 @@ export function InfoTip({ children, label = 'What does this mean?' }: { children
         className="relative inline-grid size-5 place-items-center rounded-full align-middle text-muted-foreground transition-colors hover:text-foreground after:absolute after:-inset-3">
         <CircleHelp className="size-3.5" />
       </PopoverTrigger>
-      <PopoverContent side="top" className="block w-auto max-w-64 rounded-md bg-foreground px-3 py-1.5 text-xs leading-relaxed text-background ring-0">
+      <PopoverContent side="top" className="block! w-auto! max-w-64 rounded-md! bg-foreground! px-3! py-1.5! text-xs! leading-relaxed! text-background! ring-0!">
         {children}
       </PopoverContent>
     </Popover>

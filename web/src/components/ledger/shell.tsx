@@ -1,4 +1,3 @@
-import { motion } from 'motion/react'
 import { Bell, CircleCheck, Download, Moon, Settings, Sun, Upload } from 'lucide-react'
 import { Tip } from '@/components/ledger/info'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -43,7 +42,7 @@ async function download(rows: Tx[], name: string) {
 }
 
 // Top-bar popovers share one card look (sideOffset 8 on each).
-const POP = 'block max-w-[calc(100vw-24px)] rounded-[18px] border p-4 ring-0'
+const POP = 'block! max-w-[calc(100vw-24px)] rounded-[18px]! border p-4! ring-0!'
 // Round icon buttons in the top bar.
 const ICON = 'grid size-11 place-items-center rounded-full border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground'
 
@@ -57,7 +56,7 @@ function AddStatements({ onAdd }: { onAdd?: () => void }) {
   return (
     <Popover>
       <PopoverTrigger aria-label="Add statements" data-od-id="add-statements" className={cls}>{face}</PopoverTrigger>
-      <PopoverContent align="end" sideOffset={8} className={cn(POP, 'w-[380px]')}>
+      <PopoverContent align="end" sideOffset={8} className={cn(POP, 'w-[380px]!')}>
         <p className="eyebrow mb-2">Add statements</p>
         <p className="text-sm text-muted-foreground">
           Got a new statement PDF from your bank? Add it in the app: press Add statements there, drop the PDF and type
@@ -134,7 +133,7 @@ export function TopBar({ rows, year, tab, onTab, theme: [theme, pickTheme], onAd
               {issues > 0 && <span className="absolute right-2.5 top-2.5 size-2 rounded-full bg-neg ring-2 ring-card" />}
             </PopoverTrigger>
           </Tip>
-          <PopoverContent align="end" sideOffset={8} className={cn(POP, 'w-[340px]')}>
+          <PopoverContent align="end" sideOffset={8} className={cn(POP, 'w-[340px]!')}>
             <p className="eyebrow mb-2">Data coverage</p>
             {!issues && <p className="flex items-center gap-2 text-sm text-pos"><CircleCheck className="size-4" />No gaps — every month and balance lines up.</p>}
             <ul className="space-y-2 text-sm">
@@ -150,9 +149,9 @@ export function TopBar({ rows, year, tab, onTab, theme: [theme, pickTheme], onAd
         </Popover>
         <Tip label={`Theme: ${theme.label}. Switch to ${next.label}`}>
           <button type="button" aria-label={`Switch to the ${next.label} theme`} onClick={() => pickTheme(next.id)} className={ICON}>
-            <motion.span key={theme.id} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} className="grid">
+            <span key={theme.id} className="enter grid [--dy:0px] [--turn:-90deg]">
               {next.mode === 'light' ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
-            </motion.span>
+            </span>
           </button>
         </Tip>
         {META.name && (

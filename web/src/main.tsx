@@ -1,6 +1,5 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { MotionConfig } from 'motion/react'
 import './index.css'
 import App from './App.tsx'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -27,10 +26,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {/* delay: a tooltip shows 100 ms after the pointer arrives; moving on to the next one shows it at once */}
     <TooltipProvider delay={100}>
-      {/* "user": animations shrink to fades when the OS asks for reduced motion */}
-      <MotionConfig reducedMotion="user">
-        <App />
-      </MotionConfig>
+      <App />
     </TooltipProvider>
   </StrictMode>,
 )

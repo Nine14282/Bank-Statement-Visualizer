@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react'
-import { motion } from 'motion/react'
 import { Check, Plus, Search, Trash2 } from 'lucide-react'
 import { InfoTip } from '@/components/ledger/info'
 import { Reveal } from '@/components/ledger/motion'
@@ -8,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { FIRST, LAST, addDays, baht, daysBetween, monthLabel, payees, useLedger } from '@/lib/ledger'
 import { expectedFor, newId, perMonth, type PlanItem } from '@/lib/plan'
-import { EASE, park } from '@/lib/utils'
+import { park } from '@/lib/utils'
 
 type Every = PlanItem['every']
 const LOOKBACK = 90  // days of history behind the suggested amounts
@@ -37,7 +36,7 @@ export function useRemoval(plan: PlanItem[], onPlan: (p: PlanItem[]) => void) {
 function AmountInput({ item, onAmount }: { item: PlanItem; onAmount: (n: number) => void }) {
   const [text, setText] = useState<string | null>(null)
   return (
-    <Input type="number" inputMode="decimal" min={0.01} step="any" aria-label={`Amount for ${item.name}`} className="num h-9 w-28 rounded-full text-right pointer-coarse:h-11"
+    <Input type="number" inputMode="decimal" min={0.01} step="any" aria-label={`Amount for ${item.name}`} className="num h-9 w-28! rounded-full! text-right pointer-coarse:h-11"
       value={text ?? item.amount} aria-invalid={text != null && !money(text)} onBlur={() => setText(null)}
       onChange={(e) => { setText(e.target.value); if (money(e.target.value)) onAmount(money(e.target.value)) }} />
   )
@@ -73,15 +72,15 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
 
   return (
     <div className="space-y-6 pt-4">
-      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE }}>
+      <div className="enter [--dy:12px]">
         <h1 className="text-3xl font-normal tracking-tight sm:text-4xl">Expected spending</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
           Mark what you spend every day or every month. Together they become the full bar of “Spent this month” on the dashboard. Saved in this browser only.
         </p>
-      </motion.div>
+      </div>
 
       <Reveal now>
-        <Card data-od-id="plan-total" className="ring-2 ring-brand/20 shadow-[0_28px_64px_-30px_var(--brand)]">
+        <Card data-od-id="plan-total" className="ring-2 not-dark:ring-brand/20 shadow-[0_28px_64px_-30px_var(--brand)]">
           <CardContent className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="flex items-center gap-1.5 text-sm text-muted-foreground">Expected for {monthLabel(LAST)} ({monthDays} days)
@@ -138,10 +137,10 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
                 <p className="text-sm font-medium">Add your own</p>
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
                   <label className="space-y-1 text-xs text-muted-foreground">What
-                    <Input ref={first} required pattern=".*\S.*" title="Say what it is" className="rounded-full" placeholder="e.g. Lunch, rent, phone bill" value={name} onChange={(e) => setName(e.target.value)} />
+                    <Input ref={first} required pattern=".*\S.*" title="Say what it is" className="rounded-full!" placeholder="e.g. Lunch, rent, phone bill" value={name} onChange={(e) => setName(e.target.value)} />
                   </label>
                   <label className="space-y-1 text-xs text-muted-foreground">Amount (฿)
-                    <Input required type="number" inputMode="decimal" min={0.01} step="any" className="num rounded-full text-right" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
+                    <Input required type="number" inputMode="decimal" min={0.01} step="any" className="num rounded-full! text-right" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
                   </label>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -167,7 +166,7 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
             <CardContent className="space-y-3">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input className="rounded-full pl-9" placeholder="Search payee, your label, description…" aria-label="Search payees"
+                <Input className="rounded-full! pl-9" placeholder="Search payee, your label, description…" aria-label="Search payees"
                   value={q} onChange={(e) => setQ(e.target.value)} />
               </div>
               <ul className="max-h-[36rem] divide-y overflow-y-auto rounded-2xl border">

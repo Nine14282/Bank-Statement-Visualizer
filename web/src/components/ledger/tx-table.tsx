@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -68,11 +68,12 @@ const useDesktop = () =>
   )
 
 // New data swapped in live (main.tsx): rows already on screen glide from where they were to their new place (FLIP),
-// while the new row slides in (.tx-new, index.css). Positions are noted after every render; only a swap animates.
-function usePushDown(tx: Tx[]) {
+// while the new row slides in (.tx-new, index.css). box holds the rows (data-k); Recent transactions uses it too. Positions are noted after every render; only a swap animates.
+// oxlint-disable-next-line react/only-export-components -- one hook, not worth a file
+export function usePushDown(tx: Tx[], box: RefObject<HTMLElement | null>) {
   const last = useRef<{ tx: Tx[]; at: Map<string, number> }>({ tx, at: new Map() })
   useLayoutEffect(() => {
-    const els = [...(document.getElementById('transactions')?.querySelectorAll<HTMLElement>('[data-k]') ?? [])]
+    const els = [...(box.current?.querySelectorAll<HTMLElement>('[data-k]') ?? [])]
     if (last.current.tx !== tx && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       for (const el of els) {
         const was = last.current.at.get(el.dataset.k!)
@@ -114,7 +115,7 @@ export function Pager({ label, page, per, total, onTurn }: { label: string; page
           )
           return (
             <button key={p} type="button" onClick={() => onTurn(p)} aria-label={`Page ${p}`} aria-current={p === page ? 'page' : undefined}
-              className={cn(btn, p === page && 'bg-brand font-semibold text-white hover:bg-brand')}>{p}</button>
+              className={cn(btn, p === page && 'bg-brand font-semibold text-white hover:bg-brand!')}>{p}</button>
           )
         })}
       </div>
@@ -138,7 +139,8 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
     setSeen({ data: DATA, first: rows[0], n: rows.length, term, filter, sort })
     setPage(1)
   }
-  usePushDown(useLedger())
+  const box = useRef<HTMLElement>(null)
+  usePushDown(useLedger(), box)
 
   const shown = useMemo(() => {
     const t = term.trim().toLowerCase()
@@ -175,7 +177,7 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
   }
 
   return (
-    <section id="transactions" className="scroll-mt-20 space-y-4">
+    <section ref={box} id="transactions" className="scroll-mt-20 space-y-4">
       <div>
         <h2 className="text-2xl tracking-tight sm:text-3xl">All transactions</h2>
         <p className="mt-1 text-sm text-muted-foreground">{caption}</p>
@@ -233,7 +235,7 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
                     <TableCell className="num whitespace-nowrap px-3 py-2 align-top text-xs text-muted-foreground">
                       {r.date.slice(0, 10)}<small className="block">{r.date.slice(11)}</small>
                     </TableCell>
-                    <TableCell className="max-w-56 whitespace-normal px-3 py-2 align-top">
+                    <TableCell className="max-w-56 whitespace-normal! px-3 py-2 align-top">
                       {r.label ? <><span className="font-medium">{r.label}</span><small className="block text-muted-foreground">{descOf(r)}</small></> : descOf(r)}
                       {lateNight(r) && <span title={LATE_NOTE} className="ml-1.5 inline-block rounded-full border px-1.5 text-xs text-muted-foreground align-middle">late-night</span>}
                     </TableCell>

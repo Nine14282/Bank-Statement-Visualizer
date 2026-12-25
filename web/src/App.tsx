@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { motion } from 'motion/react'
 import { CategoryCard } from '@/components/ledger/categories'
 import { CustomTab } from '@/components/ledger/custom'
 import { PlanTab } from '@/components/ledger/plan'
@@ -15,7 +14,7 @@ import { TxTable } from '@/components/ledger/tx-table'
 import { MoneyMovement, MonthSpend, Overview, Payees, RecentTx, Segmented, WalletStack } from '@/components/ledger/widgets'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { LAST, META, TX, YEARS, bankName, baht, daysBetween, firstName, summarize, useLedger, type Tx } from '@/lib/ledger'
-import { EASE, HOSTED, OPEN_APP, cn } from '@/lib/utils'
+import { HOSTED, OPEN_APP, cn } from '@/lib/utils'
 
 function Coverage() {
   const g = META.gaps
@@ -81,7 +80,7 @@ function Ledger({ theme, onAdd, onSettings, inert }: {
   }, [])
   // A tab mounts on its first visit and then stays mounted. A tab not shown is skipped with content-visibility: the
   // browser keeps its layout and React keeps its state and effects, so switching back redraws no chart and replays no
-  // fade-in. (React's <Activity> was tried: it re-runs effects on show, and Recharts re-renders every chart then.)
+  // fade-in. (React's <Activity> was tried: it re-runs effects on show.)
   // my-0 cancels main's space-y gap for the hidden ones.
   const pane = (t: Tab) => cn('space-y-10', t !== tab && '[content-visibility:hidden] my-0')
 
@@ -146,19 +145,19 @@ function Dashboard({ rows, year, setYear, term, setTerm, plan, onTab }: {
       <Navs mounted={later} />
       <section id="overview" className="scroll-mt-20 space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 pt-4">
-          <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE }}>
+          <div className="enter [--dy:12px]">
             <h1 className="text-3xl font-normal tracking-tight sm:text-4xl">{hello()}</h1>
             <p className="num mt-1 text-xs text-muted-foreground">
               {META.from.slice(0, 10)} → {META.to.slice(0, 10)} · showing {s.n} transactions over {s.months.length} months · {fresh()}
             </p>
-          </motion.div>
-          <motion.div data-od-id="scope-filter" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, delay: 0.08, ease: EASE }}>
+          </div>
+          <div data-od-id="scope-filter" className="enter [--dy:12px] [animation-delay:80ms]">
             <Segmented big label="Filter by year" value={year} onChange={setYear}
               options={[{ value: 'all', label: 'All years' }, ...YEARS.map((y) => ({ value: y, label: y }))]} />
             {year !== 'all' && (
               <p className="mt-1.5 max-w-xs text-xs text-muted-foreground">Spent this month, Money movement, Spend rate and How long will my money last don't follow the year.</p>
             )}
-          </motion.div>
+          </div>
         </div>
 
         <Coverage />

@@ -135,10 +135,10 @@ export function SpendRate({ onShow }: { onShow: (month: string) => void }) {
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
             <label className="flex items-center gap-2">From
-              <Input type="date" className="w-40" min={FIRST} max={LAST} value={from} onChange={(e) => setFrom(e.target.value)} />
+              <Input type="date" className="w-40!" min={FIRST} max={LAST} value={from} onChange={(e) => setFrom(e.target.value)} />
             </label>
             <label className="flex items-center gap-2">To
-              <Input type="date" className="w-40" min={FIRST} max={LAST} value={to} onChange={(e) => setTo(e.target.value)} />
+              <Input type="date" className="w-40!" min={FIRST} max={LAST} value={to} onChange={(e) => setTo(e.target.value)} />
             </label>
             <div className="flex flex-wrap gap-1">
               {PRESETS.map(([n, l]) => (
@@ -171,8 +171,8 @@ export function SpendRate({ onShow }: { onShow: (month: string) => void }) {
                       {monthLabel(m.k)}{(m.empty || m.partial) && <small className="text-muted-foreground">{m.empty ? 'no records' : 'partial'}</small>}
                     </button>, m, m.empty ? null : t.usual)}
                     {open === m.k && story && (
-                      <TableRow className="bg-muted/40 hover:bg-muted/40" data-od-id="month-story">
-                        <TableCell colSpan={7} className="p-0 whitespace-normal">
+                      <TableRow className="bg-muted/40 hover:bg-muted/40!" data-od-id="month-story">
+                        <TableCell colSpan={7} className="p-0! whitespace-normal!">
                           {/* as wide as the card, not the table: on a phone the table scrolls sideways, this stays put */}
                           <div className="sticky left-0 w-[100cqw]"><MonthStory k={m.k} story={story} onTx={setTx} onShow={onShow} /></div>
                         </TableCell>

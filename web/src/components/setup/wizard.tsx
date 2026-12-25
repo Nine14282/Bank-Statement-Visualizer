@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import {
   ArrowLeft, ArrowRight, Check, CircleAlert, Eye, EyeOff, FileText, FolderOpen, GitMerge, LayoutDashboard, Loader2, LockKeyhole,
   Mail, Plus, ShieldCheck, Sparkles, Trash2, Upload, type LucideIcon,
@@ -11,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { bankName } from '@/lib/banks'
 import { TX, baht, signed } from '@/lib/ledger'
 import { expectedFor, newId, usePlan, type PlanItem } from '@/lib/plan'
-import { APP, EASE, HOSTED, OPEN_APP, bridge, cn, park } from '@/lib/utils'
+import { APP, HOSTED, OPEN_APP, bridge, cn, park } from '@/lib/utils'
 
 // Setup: the app's first run (App.tsx, mode="setup", in the window or the browser app at ?web), Settings over the
 // dashboard (onClose: no Welcome screen), or the browser's setup page alone (/?setup, welcome.py --setup).
@@ -71,6 +70,7 @@ export function Wizard({ mode, onClose }: {
   const add = mode === 'add'
   const steps: readonly Step[] = add ? ADD_STEPS : onClose ? SETUP_STEPS.slice(1) : SETUP_STEPS
   const [step, setStep] = useState(0)
+  const [way, setWay] = useState(0)   // the last move: 1 next, -1 back, 0 none yet
   const [st, setSt] = useState<State | null>(null)
   const [error, setError] = useState('')
   const [shownPlan] = usePlan()   // over the dashboard (Settings) the Spending step starts from the list it shows, edits and all
@@ -99,7 +99,7 @@ export function Wizard({ mode, onClose }: {
     : name === 'Passwords' ? (files.some((f) => !f.ok) ? 'Unlock every bank to continue' : '')
     : name === 'Spending' ? 'Optional: you can skip this' : ''
 
-  const go = (d: number) => { setError(''); setResult(null); setStep((s) => s + d) }   // a failed build's log doesn't outlive the fix
+  const go = (d: number) => { setError(''); setResult(null); setStep((s) => s + d); setWay(d) }   // a failed build's log doesn't outlive the fix
   // Esc goes back to the dashboard, like the Dashboard button (only over it: onClose). Not while files upload or the
   // update builds, nor after it worked (the page reloads by itself then). A popover or menu closes first: Base UI stops
   // its Esc before it reaches the window.
@@ -195,7 +195,7 @@ export function Wizard({ mode, onClose }: {
           {steps.map((s, i) => (
             <li key={s} aria-current={i === step ? 'step' : undefined}
               className={cn('relative rounded-full px-3 py-1.5 text-xs font-medium', i === step ? 'text-white' : i < step ? 'text-foreground' : 'text-muted-foreground')}>
-              {i === step && <motion.span layoutId="setup-step" className="absolute inset-0 rounded-full bg-brand" transition={{ type: 'spring', stiffness: 400, damping: 32 }} />}
+              {i === step && <span className="absolute inset-0 rounded-full bg-brand" />}
               <span className="relative flex items-center gap-1">{i < step && <Check className="size-3" />}{s}</span>
             </li>
           ))}
@@ -203,12 +203,10 @@ export function Wizard({ mode, onClose }: {
       </header>
 
       <main className="relative flex min-h-0 flex-1 items-center justify-center px-4 py-3 sm:px-8">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.section key={step} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }}
-            transition={{ duration: 0.25, ease: EASE }} className="flex max-h-full w-full max-w-2xl min-h-0 flex-col">
-            {body}
-          </motion.section>
-        </AnimatePresence>
+        {/* the first step is just there; the next ones slide in, from the side you are heading to */}
+        <section key={step} className={cn('flex max-h-full min-h-0 w-full max-w-2xl flex-col', way && 'enter [--dy:0px] [animation-duration:250ms]', way > 0 ? '[--dx:24px]' : '[--dx:-24px]')}>
+          {body}
+        </section>
       </main>
 
       {error && (
@@ -265,7 +263,7 @@ function Frame({ title, sub, children, icon }: { title: string; sub: ReactNode; 
   const h1 = useRef<HTMLHeadingElement>(null)
   useEffect(() => h1.current?.focus({ preventScroll: true }), [])
   return (
-    <Card className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5 sm:p-7">
+    <Card className="flex min-h-0 flex-col gap-4! overflow-y-auto p-5! sm:p-7!">
       <div className="space-y-1.5">
         {icon && <div className="mb-3 grid size-11 place-items-center rounded-2xl bg-brand/12 text-brand">{icon}</div>}
         <h1 ref={h1} tabIndex={-1} className="text-2xl font-normal tracking-tight outline-none sm:text-3xl">{title}</h1>
@@ -278,7 +276,7 @@ function Frame({ title, sub, children, icon }: { title: string; sub: ReactNode; 
 
 // Welcome: a full-screen landing hero, one big name, one line, one button.
 function Hero({ onStart }: { onStart: () => void }) {
-  const rise = (delay: number) => ({ initial: { opacity: 0, y: 24 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.6, delay, ease: EASE } })
+  const rise = 'enter [--dy:24px] [animation-duration:600ms]'
   return (
     <div className="hero relative h-dvh overflow-hidden text-foreground" data-od-id="setup-hero">
       <div className="hero-glow" aria-hidden />
@@ -291,15 +289,15 @@ function Hero({ onStart }: { onStart: () => void }) {
       </header>
       <main className="relative z-10 grid h-full place-items-center px-6 text-center">
         <div>
-          <motion.p {...rise(0)} className="text-sm font-medium uppercase tracking-[0.35em] text-muted-foreground">Welcome to</motion.p>
-          <motion.h1 {...rise(0.08)} className="mt-4 font-semibold leading-[0.92] tracking-tight text-[clamp(3.25rem,13vw,9.5rem)]">
+          <p className={`${rise} text-sm font-medium uppercase tracking-[0.35em] text-muted-foreground`}>Welcome to</p>
+          <h1 className={`${rise} mt-4 font-semibold leading-[0.92] tracking-tight text-[clamp(3.25rem,13vw,9.5rem)] [animation-delay:80ms]`}>
             Statement<br />Visualizer
-          </motion.h1>
-          <motion.p {...rise(0.16)} className="mt-6 text-lg text-muted-foreground sm:text-xl">Your bank statements, made clear.</motion.p>
-          <motion.button {...rise(0.24)} type="button" onClick={onStart} autoFocus
-            className="mt-10 inline-flex items-center gap-2 rounded-full bg-brand px-8 py-3.5 text-base font-semibold text-white shadow-[0_18px_40px_-12px_var(--brand)] transition-transform hover:scale-105 active:scale-95">
+          </h1>
+          <p className={`${rise} mt-6 text-lg text-muted-foreground [animation-delay:160ms] sm:text-xl`}>Your bank statements, made clear.</p>
+          <button type="button" onClick={onStart} autoFocus
+            className={`${rise} mt-10 inline-flex items-center gap-2 rounded-full bg-brand px-8 py-3.5 text-base font-semibold text-white shadow-[0_18px_40px_-12px_var(--brand)] transition-transform [animation-delay:240ms] hover:scale-105 active:scale-95`}>
             Get started<ArrowRight className="size-5" />
-          </motion.button>
+          </button>
         </div>
       </main>
       <p className="absolute inset-x-0 bottom-5 z-10 text-center text-xs text-muted-foreground">About 2 minutes · {SETUP_STEPS.length} short steps</p>
@@ -382,8 +380,8 @@ function Statements({ add, api, st, refresh, onError, onDraft, onBusy }: {
             {asking === f.name && (
               <div role="alert" className="flex w-full flex-wrap items-center gap-2 rounded-xl bg-neg/10 px-3 py-2 text-xs">
                 <span className="min-w-0 flex-1">Delete this PDF from Statement/? Its transactions leave the dashboard at the next update.</span>
-                <button type="button" className={cn(ghost, 'py-1.5 text-neg')} onClick={(e) => { park(e); remove(f.name) }}>Remove</button>
-                <button type="button" autoFocus className={cn(ghost, 'py-1.5')} onClick={(e) => { park(e); setAsking('') }}>Keep</button>
+                <button type="button" className={cn(ghost, 'py-1.5! text-neg')} onClick={(e) => { park(e); remove(f.name) }}>Remove</button>
+                <button type="button" autoFocus className={cn(ghost, 'py-1.5!')} onClick={(e) => { park(e); setAsking('') }}>Keep</button>
               </div>
             )}
           </li>
@@ -430,7 +428,7 @@ function OneTransaction({ api, st, refresh, onDraft }: { api: Api; st: State; re
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }) }
     setBusy(false)
   }
-  const field = 'h-10 rounded-full'
+  const field = 'h-10 rounded-full!'
   return (
     <details tabIndex={-1} className="shrink-0 rounded-2xl border px-4 py-3" data-od-id="one-transaction">
       <summary className="cursor-pointer text-sm font-medium">Add one transaction by hand <span className="font-normal text-muted-foreground">(optional)</span></summary>
@@ -457,7 +455,7 @@ function OneTransaction({ api, st, refresh, onDraft }: { api: Api; st: State; re
           <Field label="What for"><Input required pattern={NOT_BLANK} title="Say what it was for" maxLength={200} placeholder="e.g. Salary" value={desc} onChange={(e) => setDesc(e.target.value)} className={field} /></Field>
           <Field label="Category (optional)"><Input maxLength={80} list="entry-cats" value={cat} onChange={(e) => setCat(e.target.value)} className={field} /></Field>
           <datalist id="entry-cats">{[...new Set(TX.map((t) => t.cat))].sort().map((c) => <option key={c} value={c} />)}</datalist>
-          <button type="submit" className={cn(primary, 'px-4')} aria-disabled={busy}><Plus className="size-4" />Add</button>
+          <button type="submit" className={cn(primary, 'px-4!')} aria-disabled={busy}><Plus className="size-4" />Add</button>
         </div>
         <p className="text-xs text-muted-foreground">When a statement or Gmail brings the same payment later (same account and amount, about the same time), it is counted once.</p>
       </form>
@@ -580,7 +578,7 @@ function Unlock({ api, bank, files, saved, refresh }: { api: Api; bank: string; 
             <div className="relative min-w-0 flex-1">
               <Input ref={field} required type={show ? 'text' : 'password'} autoComplete="off" value={pw} onChange={(e) => { setPw(e.target.value); setMsg(null) }}
                 aria-invalid={msg?.ok === false} aria-describedby={`pw-${bank}`}
-                aria-label={`${bankName(bank)} statement password`} placeholder="Statement password" className="h-11 rounded-full pr-11" />
+                aria-label={`${bankName(bank)} statement password`} placeholder="Statement password" className="h-11 rounded-full! pr-11" />
               <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'}
                 className="absolute right-1 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:text-foreground">
                 {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -618,11 +616,11 @@ function Spending({ plan, setPlan, onDraft }: { plan: PlanItem[]; setPlan: (p: P
         setName(''); setAmount('')
         first.current?.focus()
       }}>
-        <Field label="What"><Input ref={first} required pattern={NOT_BLANK} title="Say what it is" placeholder="e.g. Lunch, rent" value={name} onChange={(e) => setName(e.target.value)} className="h-10 rounded-full" /></Field>
+        <Field label="What"><Input ref={first} required pattern={NOT_BLANK} title="Say what it is" placeholder="e.g. Lunch, rent" value={name} onChange={(e) => setName(e.target.value)} className="h-10 rounded-full!" /></Field>
         <Field label="Amount (฿)"><Input required type="number" inputMode="decimal" min={0.01} step="any" placeholder="0" value={amount}
-          onChange={(e) => setAmount(e.target.value)} className="num h-10 rounded-full text-right" /></Field>
+          onChange={(e) => setAmount(e.target.value)} className="num h-10 rounded-full! text-right" /></Field>
         <Segmented label="How often" value={every} onChange={setEvery} options={[{ value: 'day', label: 'Daily' }, { value: 'month', label: 'Monthly' }]} />
-        <button type="submit" className={cn(primary, 'px-4')}><Plus className="size-4" />Add</button>
+        <button type="submit" className={cn(primary, 'px-4!')}><Plus className="size-4" />Add</button>
       </form>
       <ul tabIndex={-1} className="min-h-0 divide-y overflow-y-auto rounded-2xl border" aria-label="Regular spending">
         {!plan.length && <li className="px-4 py-5 text-center text-sm text-muted-foreground">Nothing yet. That's fine: you can skip this step.</li>}
@@ -792,8 +790,8 @@ function Reveal({ what, shown, onShown }: { what: string; shown: boolean; onShow
   return (
     <span role="alert" className="flex flex-wrap items-center gap-2 text-xs">
       Show {what} on screen?
-      <button type="button" className={cn(ghost, 'py-1.5')} autoFocus onClick={() => { setAsking(false); onShown(true) }}>Yes, show</button>
-      <button type="button" className={cn(ghost, 'py-1.5')} onClick={() => { setBack(true); setAsking(false) }}>Cancel</button>
+      <button type="button" className={cn(ghost, 'py-1.5!')} autoFocus onClick={() => { setAsking(false); onShown(true) }}>Yes, show</button>
+      <button type="button" className={cn(ghost, 'py-1.5!')} onClick={() => { setBack(true); setAsking(false) }}>Cancel</button>
     </span>
   )
 }
@@ -841,7 +839,7 @@ function YourData({ api, folder, onError, onWiped }: { api: Api; folder: string;
           <div className="flex gap-2">
             <Input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Type DELETE to confirm" autoComplete="off"
               className="h-10 min-w-0 flex-1 rounded-xl" />
-            <button type="submit" className={cn(primary, 'bg-neg shadow-none')} disabled={typed !== 'DELETE' || busy}>
+            <button type="submit" className={cn(primary, 'bg-neg! shadow-none!')} disabled={typed !== 'DELETE' || busy}>
               {busy ? <Loader2 className="size-4 animate-spin" /> : 'Delete'}
             </button>
             <button type="button" className={ghost} onClick={(e) => { park(e); setAsking(false); setTyped('') }}>Cancel</button>
@@ -862,44 +860,34 @@ const STAGES: Record<string, { label: string; icon: LucideIcon; at: number }> = 
 }
 
 // The build's loader: a ring that fills as statements are read, the stage's icon, a short label.
-// reducedMotion "never": it is progress feedback, so it moves even when the OS asks for reduced motion.
+// The ring and the spinner are progress feedback: they move even when the OS asks for reduced motion.
 function Loader({ p }: { p: Progress }) {
   const s = STAGES[p.stage] ?? STAGES.start
   const fill = p.stage === 'read' && p.total ? s.at + 0.7 * (p.done / p.total) : s.at
   const done = p.stage === 'done'
   const Icon = s.icon
   return (
-    <MotionConfig reducedMotion="never">
-      <div className="flex flex-col items-center gap-5 py-6" role="status" aria-live="polite">
-        <div className="relative size-32">
-          <svg viewBox="0 0 120 120" className="absolute inset-0 size-full -rotate-90" aria-hidden>
-            <circle cx="60" cy="60" r="52" fill="none" stroke="var(--muted)" strokeWidth="6" />
-            <motion.circle cx="60" cy="60" r="52" fill="none" strokeWidth="6" strokeLinecap="round"
-              className={cn('transition-[stroke] duration-500', done ? 'stroke-pos' : 'stroke-brand')}
-              initial={{ pathLength: 0 }} animate={{ pathLength: fill }} transition={{ duration: 0.6, ease: EASE }} />
-          </svg>
-          {!done && (
-            <motion.span className="absolute -inset-2 rounded-full border-2 border-transparent border-t-brand/50" aria-hidden
-              animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 1.4, ease: 'linear' }} />
-          )}
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.span key={p.stage} className="absolute inset-0 grid place-items-center" aria-hidden
-              initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.6 }}
-              transition={{ type: 'spring', stiffness: 380, damping: 26 }}>
-              <Icon className={cn('size-9', done ? 'text-pos' : 'text-brand')} />
-            </motion.span>
-          </AnimatePresence>
-        </div>
-        <div className="h-12 text-center">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={s.label} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2, ease: EASE }}>
-              <p className="text-lg font-medium">{s.label}</p>
-              {p.stage === 'read' && p.total > 0 && <p className="num text-xs text-muted-foreground">{p.done} / {p.total}</p>}
-            </motion.div>
-          </AnimatePresence>
+    <div className="flex flex-col items-center gap-5 py-6" role="status" aria-live="polite">
+      <div className="relative size-32">
+        <svg viewBox="0 0 120 120" className="absolute inset-0 size-full -rotate-90" aria-hidden>
+          <circle cx="60" cy="60" r="52" fill="none" stroke="var(--muted)" strokeWidth="6" />
+          {/* pathLength 1: the dash is the whole ring, pulled back by what isn't done yet */}
+          <circle cx="60" cy="60" r="52" fill="none" strokeWidth="6" strokeLinecap="round" pathLength={1} strokeDasharray="1 1.5" strokeDashoffset={1 - fill}
+            className={cn('transition-[stroke,stroke-dashoffset] duration-600 ease-settle', done ? 'stroke-pos' : 'stroke-brand')} />
+        </svg>
+        {!done && (
+          <span className="absolute -inset-2 animate-spin rounded-full border-2 border-transparent border-t-brand/50 [animation-duration:1.4s]" aria-hidden />
+        )}
+        <span key={p.stage} className="enter absolute inset-0 grid place-items-center [--dy:0px] [--zoom:0.6] [animation-duration:300ms]" aria-hidden>
+          <Icon className={cn('size-9', done ? 'text-pos' : 'text-brand')} />
+        </span>
+      </div>
+      <div className="h-12 text-center">
+        <div key={s.label} className="enter [--dy:6px] [animation-duration:200ms]">
+          <p className="text-lg font-medium">{s.label}</p>
+          {p.stage === 'read' && p.total > 0 && <p className="num text-xs text-muted-foreground">{p.done} / {p.total}</p>}
         </div>
       </div>
-    </MotionConfig>
+    </div>
   )
 }

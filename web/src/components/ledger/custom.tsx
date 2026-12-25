@@ -1,5 +1,4 @@
 import { useMemo, useState, type MouseEvent } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
 import { RotateCcw, Search, Trash2 } from 'lucide-react'
 import { Reveal } from '@/components/ledger/motion'
 import { LabelForm, NotSpending } from '@/components/ledger/tx-drawer'
@@ -9,7 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { OWN, RULES, TX, baht, noShop, onData, payeeKey, payees, ruleFor, rowsFor, saveRules, txKey, useLedger, type Rule, type Tx } from '@/lib/ledger'
-import { EASE, park } from '@/lib/utils'
+import { park } from '@/lib/utils'
 
 // Per label rule: every row containing its text, and how many of them another (more specific) label takes. Module level,
 // not in the render: this scans the whole ledger per rule. Recomputed when labels are saved or new data comes in.
@@ -73,12 +72,12 @@ export function CustomTab() {
 
   return (
     <div className="space-y-6 pt-4">
-      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE }}>
+      <div className="enter [--dy:12px]">
         <h1 className="text-3xl font-normal tracking-tight sm:text-4xl">Custom your transactions</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
           Give a payee your own name and category, or leave their payments out of your spending. Every matching transaction, total and chart uses it. Saved in this browser only.
         </p>
-      </motion.div>
+      </div>
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <Reveal>
@@ -91,7 +90,7 @@ export function CustomTab() {
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <div className="relative min-w-0 flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input className="rounded-full pl-9" placeholder="Search name, description, category…" aria-label="Search payees"
+                  <Input className="rounded-full! pl-9" placeholder="Search name, description, category…" aria-label="Search payees"
                     value={q} onChange={(e) => setQ(e.target.value)} />
                 </div>
                 <Segmented label="Direction" value={dir} onChange={(v) => { setDir(v); setSel(null); setSelRule(undefined) }}
@@ -116,7 +115,7 @@ export function CustomTab() {
                         <span className="relative min-w-0">
                           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="max-w-full truncate text-sm font-medium" title={x.name}>{x.name}</span>
-                            {x.last.label && <Badge variant="outline" className="shrink-0 border-brand/50 text-brand">named</Badge>}
+                            {x.last.label && <Badge variant="outline" className="shrink-0 border-brand/50! text-brand!">named</Badge>}
                             {x.last.cat === OWN && <Badge variant="outline" className="shrink-0" title="Category “Own transfer”: left out of income, expenses and spending">own transfer · not in totals</Badge>}
                             {dir === 'out' && ruleFor(x.last)?.skip && <NotSpending />}
                           </span>
@@ -147,9 +146,8 @@ export function CustomTab() {
                 <CardDescription>Pick a payee on the list, then set its label.</CardDescription>
               </CardHeader>
               <CardContent>
-                <AnimatePresence mode="wait" initial={false}>
                   {tx ? (
-                    <motion.div key={txKey(tx)} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.22, ease: EASE }}>
+                    <div key={txKey(tx)} className="enter [--dy:10px] [animation-duration:220ms]">
                       {p && (
                         <div className="flex items-center gap-3">
                           <PayeeAvatar p={p} size={52} />
@@ -163,9 +161,8 @@ export function CustomTab() {
                       <p className="mt-1 rounded-xl bg-muted/60 px-3 py-2 text-xs leading-relaxed break-words">{tx.desc}</p>
                       <LabelForm key={tx.date + tx.desc + tx.amt + (selRule ? selRule.match + (selRule.only ?? '') : '')} tx={tx} rule={selRule}
                         onSaved={() => { setSel(tx); setSelRule(undefined) }} />
-                    </motion.div>
+                    </div>
                   ) : <p className="py-8 text-center text-sm text-muted-foreground">No payees yet.</p>}
-                </AnimatePresence>
               </CardContent>
             </Card>
           </Reveal>

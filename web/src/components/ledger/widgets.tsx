@@ -1,5 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Gauge, Hourglass, Receipt, Smartphone } from 'lucide-react'
 import { BalanceArea, DailyBars, FlowLines } from '@/components/ledger/charts'
 import { InfoTip, Tip } from '@/components/ledger/info'
@@ -8,10 +7,10 @@ import { BANKS } from '@/lib/banks'
 import { goTo } from '@/lib/nav'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { FRESH, KEY } from '@/components/ledger/tx-table'
+import { FRESH, KEY, usePushDown } from '@/components/ledger/tx-table'
 import { LAST, bankName, baht, daily, descOf, monthLabel, payees, signed, thisMonth, useLedger, type Payee, type Summary, type Tx } from '@/lib/ledger'
 import { expectedFor, type PlanItem } from '@/lib/plan'
-import { EASE, cn } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 // Pill switch; the picked option is lit (no slide between options).
 export function Segmented<T extends string>({ value, onChange, options, big, label, className }: {
@@ -52,7 +51,7 @@ const SKINS = [
 // Each bank's colour and logo come from lib/banks.ts; a bank without them falls back to SKINS + initials.
 const skinOf = (bank: string, i: number) => BANKS[bank]?.skin ?? SKINS[i % SKINS.length]
 // The two main cards (wallet, overview) get a violet ring and glow so they read first.
-const HERO = 'ring-2 ring-brand/20 shadow-[0_28px_64px_-30px_var(--brand)]'
+const HERO = 'ring-2 not-dark:ring-brand/20 shadow-[0_28px_64px_-30px_var(--brand)]'
 
 export const BankLogo = ({ bank, size = 22 }: { bank: string; size?: number }) => {
   const b = BANKS[bank]?.img ? BANKS[bank] : undefined
@@ -73,18 +72,17 @@ export function WalletStack({ s }: { s: Summary }) {
   const order = s.closeParts.map((p) => p.bank)
   const tint = (bank: string) => skinOf(bank, Math.max(0, order.indexOf(bank)))
   return (
-    <Card data-od-id="kpis" className={cn('gap-0 bg-muted/70 p-2 dark:bg-muted/40', HERO)}>
-      <motion.div initial="rest" animate="rest" whileHover="fan" className="px-2 pt-2">
+    <Card data-od-id="kpis" className={cn('gap-0! bg-muted/70! p-2! dark:bg-muted/40!', HERO)}>
+      <div className="group/fan px-2 pt-2">
         {s.closeParts.map((p, i) => (
-          <motion.div key={p.bank} variants={{ rest: { marginTop: i ? -40 : 0 }, fan: { marginTop: i ? -22 : 0 } }}
-            transition={{ type: 'spring', stiffness: 300, damping: 24 }}
-            className="flex h-24 items-start justify-between rounded-2xl px-4 pt-3 text-white shadow-[0_-6px_16px_-8px_rgb(0_0_0/0.35)]"
+          <div key={p.bank}
+            className="flex h-24 transition-[margin] duration-400 ease-spring not-first:-mt-10 group-hover/fan:not-first:-mt-[22px] items-start justify-between rounded-2xl px-4 pt-3 text-white shadow-[0_-6px_16px_-8px_rgb(0_0_0/0.35)]"
             style={{ background: skinOf(p.bank, i) }}>
             <span className="flex items-center gap-2.5 text-sm font-semibold"><BankLogo bank={p.bank} size={30} />{bankName(p.bank)}</span>
             <span className="num pt-1 text-sm font-semibold">{baht(p.bal)}</span>
-          </motion.div>
+          </div>
         ))}
-      </motion.div>
+      </div>
       <div className={cn('relative z-10 flex flex-1 flex-col gap-5 rounded-[1.25rem] bg-card p-5 shadow-[0_-10px_24px_-14px_rgb(0_0_0/0.35)]', s.closeParts.length && '-mt-12')}
         style={{ mask: 'radial-gradient(circle 26px at 50% 0, transparent 25px, #000 26px)' }}>
         <div className="flex items-center justify-between">
@@ -106,14 +104,13 @@ export function WalletStack({ s }: { s: Summary }) {
               <InfoTip>Money received in this period, split by the bank it arrived in. Transfers between your own accounts are left out.</InfoTip></p>
             <div className="flex h-3 gap-1 overflow-hidden rounded-full">
               {s.banks.filter((b) => b.in > 0).map((b, i) => (
-                <motion.span key={b.bank} className="h-full min-w-1.5 rounded-full" style={{ background: tint(b.bank) }}
-                  initial={{ flexGrow: 0 }} animate={{ flexGrow: b.in }} transition={{ duration: 0.8, delay: 0.2 + i * 0.05, ease: EASE }} />
+                <span key={b.bank} className="bar-in h-full min-w-1.5 rounded-full transition-[flex-grow] duration-700 ease-settle"
+                  style={{ background: tint(b.bank), flexGrow: b.in, animationDelay: `${0.2 + i * 0.05}s` }} />
               ))}
             </div>
             <ul className="space-y-2.5">
               {s.banks.filter((b) => b.in > 0).map((b, i) => (
-                <motion.li key={b.bank} className="flex items-center gap-3" initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.3 + i * 0.08, duration: 0.4, ease: EASE }}>
+                <li key={b.bank} className="enter flex items-center gap-3 [--dx:-8px] [--dy:0px]" style={{ animationDelay: `${0.3 + i * 0.08}s` }}>
                   <BankLogo bank={b.bank} size={32} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold" title={bankName(b.bank)}>{bankName(b.bank)}</span>
@@ -123,7 +120,7 @@ export function WalletStack({ s }: { s: Summary }) {
                     <span className="num block text-sm font-semibold">{baht(b.in)}</span>
                     <span className="num block text-xs text-muted-foreground">{((b.in / s.inc) * 100).toFixed(1)}% of income</span>
                   </span>
-                </motion.li>
+                </li>
               ))}
             </ul>
           </div>
@@ -146,7 +143,7 @@ export function Overview({ s }: { s: Summary }) {
   return (
     <Card data-od-id="chart-monthly" className={cn('min-w-0', HERO)}>
       <CardHeader className="pb-0">
-        <CardTitle className="text-2xl">Overview</CardTitle>
+        <CardTitle className="text-2xl! leading-8!">Overview</CardTitle>
         <CardDescription>{view === 'balance' ? 'Total balance at the end of each day' : 'Income and expenses per month'}</CardDescription>
         <CardAction>
           <Segmented label="Chart" value={view} onChange={setView}
@@ -174,13 +171,11 @@ export function Overview({ s }: { s: Summary }) {
             <span className="flex items-center gap-1.5"><span className="h-0 w-5 border-t-2 border-dashed border-expense" />Expenses</span>
           </div>
         )}
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div key={view} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-            {view === 'flow' ? <FlowLines months={s.months} />
-              : view === 'balance' ? <BalanceArea balance={s.balance} />
-              : <MonthTable months={s.months} />}
-          </motion.div>
-        </AnimatePresence>
+        <div key={view} className="enter [--dy:0px] [animation-duration:150ms]">
+          {view === 'flow' ? <FlowLines months={s.months} />
+            : view === 'balance' ? <BalanceArea balance={s.balance} />
+            : <MonthTable months={s.months} />}
+        </div>
       </CardContent>
     </Card>
   )
@@ -331,9 +326,8 @@ export function Payees({ rows, onShow }: { rows: Tx[]; onShow: (term: string) =>
               </Tip>
             ))}
           </div>
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={p.key} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: 0.22, ease: EASE }}
-              className="flex flex-wrap items-end justify-between gap-3 border-t pt-4">
+            <div key={p.key}
+              className="enter [--dx:12px] [--dy:0px] [animation-duration:220ms] flex flex-wrap items-end justify-between gap-3 border-t pt-4">
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium" title={p.name}>{p.name}</p>
                 <p className="num text-xs text-muted-foreground">{p.n} payment{p.n === 1 ? '' : 's'} · last {p.last.date.slice(0, 10)}</p>
@@ -344,19 +338,20 @@ export function Payees({ rows, onShow }: { rows: Tx[]; onShow: (term: string) =>
                   className="inline-flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-medium text-white shadow-[0_8px_20px_-8px_var(--brand)] transition hover:brightness-110 active:scale-95">
                   Show<ArrowRight className="size-4" /></button>
               </div>
-            </motion.div>
-          </AnimatePresence>
+            </div>
         </>}
       </CardContent>
     </Card>
   )
 }
 
-// The newest few rows of the period; click one for its details. A live update (main.tsx): new rows fade in and glow
-// like the full table's (.tx-glow), older ones glide down (layout), the one pushed off the end fades out.
+// The newest few rows of the period; click one for its details. A live update (main.tsx): new rows slide in and
+// glow, older ones glide down, like the full table's (tx-table.tsx).
 export function RecentTx({ rows }: { rows: Tx[] }) {
   const [open, setOpen] = useState<Tx | null>(null)
   const last = rows.slice(-6).reverse()
+  const list = useRef<HTMLUListElement>(null)
+  usePushDown(rows, list)
   return (
     <Card data-od-id="recent-tx" className="min-w-0">
       <CardHeader>
@@ -367,12 +362,9 @@ export function RecentTx({ rows }: { rows: Tx[] }) {
         </CardAction>
       </CardHeader>
       <CardContent>
-        <ul className="divide-y">
-          <AnimatePresence initial={false}>
-          {last.map((r, i) => (
-            <motion.li key={KEY.get(r)} layout initial={{ opacity: 0, x: -10 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }}
-              exit={{ opacity: 0, transition: { duration: 0.2 } }} transition={{ delay: i * 0.06, duration: 0.4, ease: EASE }}
-              className={cn(FRESH.has(KEY.get(r)!) && 'tx-glow rounded-xl')}>
+        <ul ref={list} className="divide-y">
+          {last.map((r) => (
+            <li key={KEY.get(r)} data-k={KEY.get(r)} className={cn(FRESH.has(KEY.get(r)!) && 'tx-new rounded-xl')}>
               <button type="button" onClick={() => setOpen(r)}
                 className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl py-2.5 text-left transition-colors hover:bg-muted/60 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:px-1">
                 <span className={cn('grid size-9 place-items-center rounded-full', r.amt >= 0 ? 'bg-income/15 text-income' : 'bg-expense/15 text-expense')}>
@@ -385,9 +377,8 @@ export function RecentTx({ rows }: { rows: Tx[] }) {
                 <span className="num hidden text-xs text-muted-foreground sm:block">{r.date.slice(0, 10)}<br />{bankName(r.bank)}</span>
                 <span className={cn('num text-right text-sm font-semibold', r.amt >= 0 ? 'text-pos' : 'text-neg')}>{signed(r.amt)}</span>
               </button>
-            </motion.li>
+            </li>
           ))}
-          </AnimatePresence>
         </ul>
       </CardContent>
       <TxDrawer tx={open} onClose={() => setOpen(null)} />

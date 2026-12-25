@@ -108,7 +108,7 @@ export function TxDrawer({ tx, onClose }: { tx: Tx | null; onClose: () => void }
   return (
     <Sheet open={!!tx} onOpenChange={(open) => { if (!open) onClose() }}>
       <SheetContent showCloseButton={false} aria-label="Transaction details"
-        className="gap-0 overflow-y-auto bg-card text-foreground data-[side=right]:w-[min(420px,100vw)] data-[side=right]:sm:max-w-none">
+        className="gap-0! overflow-y-auto bg-card! text-foreground! data-[side=right]:w-[min(420px,100vw)]! data-[side=right]:sm:max-w-none!">
         {tx && (
           <div className="flex min-h-full flex-col p-5">
             <div className="flex items-start justify-between gap-3">
