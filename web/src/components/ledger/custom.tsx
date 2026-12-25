@@ -1,32 +1,43 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type MouseEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Search, Trash2 } from 'lucide-react'
+import { RotateCcw, Search, Trash2 } from 'lucide-react'
 import { Reveal } from '@/components/ledger/motion'
-import { LabelForm } from '@/components/ledger/tx-drawer'
+import { LabelForm, NotSpending } from '@/components/ledger/tx-drawer'
 import { Pager } from '@/components/ledger/tx-table'
 import { PayeeAvatar, Segmented } from '@/components/ledger/widgets'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { OWN, RULES, baht, onData, payeeKey, payees, ruleFor, rowsFor, saveRules, useLedger, type Rule, type Tx } from '@/lib/ledger'
-import { EASE } from '@/lib/utils'
+import { OWN, RULES, TX, baht, noShop, onData, payeeKey, payees, ruleFor, rowsFor, saveRules, txKey, useLedger, type Rule, type Tx } from '@/lib/ledger'
+import { EASE, park } from '@/lib/utils'
 
 // Per label rule: every row containing its text, and how many of them another (more specific) label takes. Module level,
-// not in the render: rules only change by saving, which reloads the page, and this scans the whole ledger per rule.
-// Recomputed when a rebuild swaps in new data.
+// not in the render: this scans the whole ledger per rule. Recomputed when labels are saved or new data comes in.
 const ruleStats = () => RULES.map((r) => {
   const rows = rowsFor(r)
-  const won = rows.filter((t) => ruleFor(t.desc) === r).length
-  const taker = rows.find((t) => ruleFor(t.desc) !== r)
-  return { r, rows, won, by: taker && ruleFor(taker.desc) }
+  const won = rows.filter((t) => ruleFor(t) === r).length
+  const taker = rows.find((t) => ruleFor(t) !== r)
+  return { r, rows, won, by: taker && ruleFor(taker) }
 })
 let RULE_STATS = ruleStats()
 onData(() => { RULE_STATS = ruleStats() })
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 const PAGE = 10  // payees per page
 
+// Back to the bank's own text: a payee may be named by several labels (one payment each, or two texts given one name).
+const resetPayee = (e: MouseEvent, key: string) => {
+  const gone = new Set(TX.filter((t) => t.label && payeeKey(t) === key).map((t) => ruleFor(t)))
+  if (confirm(`Reset “${key}” to the bank's name? This removes ${plural(gone.size, 'label')}, with any category or “not spending” setting.`)) {
+    park(e)
+    saveRules(RULES.filter((x) => !gone.has(x)))
+  }
+}
+const resetAll = (e: MouseEvent) => {
+  if (confirm(`Reset all ${plural(RULES.length, 'label')}? Every payee goes back to the bank's name, category and spending. This can't be undone.`)) { park(e); saveRules([]) }
+}
+
 // "Custom Your Transaction" tab: every payee (money out) or payer (money in), with the same label editor the
-// transaction drawer has. Labels are browser-local rules; saving reloads, and the #custom hash brings you back here.
+// transaction drawer has. Labels are browser-local rules; saving one applies at once, on every tab.
 export function CustomTab() {
   const [dir, setDir] = useState<'out' | 'in'>('out')
   const [q, setQ] = useState('')
@@ -65,7 +76,7 @@ export function CustomTab() {
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE }}>
         <h1 className="text-3xl font-normal tracking-tight sm:text-4xl">Custom your transactions</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-          Give a payee your own name and category. Every matching transaction, total and chart uses it. Saved in this browser only.
+          Give a payee your own name and category, or leave their payments out of your spending. Every matching transaction, total and chart uses it. Saved in this browser only.
         </p>
       </motion.div>
 
@@ -92,26 +103,33 @@ export function CustomTab() {
                   {`${elsewhere} ${elsewhere === 1 ? 'match' : 'matches'}`} in {dir === 'in' ? 'Money out' : 'Money in'} → show
                 </button>
               )}
-              <ul className="divide-y rounded-2xl border">
+              <ul tabIndex={-1} className="divide-y rounded-2xl border">
                 {list.length === 0 && <li className="py-10 text-center text-sm text-muted-foreground">Nothing matches your search{elsewhere ? '' : '.'}</li>}
                 {list.slice((page - 1) * PAGE, page * PAGE).map((x) => {
                   const on = x === p
                   return (
-                    <li key={x.key}>
+                    <li key={x.key} className="relative flex items-center transition-colors hover:bg-muted/60">
+                      {on && <span className="absolute inset-0 bg-brand/10 ring-1 ring-brand/40 ring-inset" />}
                       <button type="button" onClick={() => pick(x.last)} aria-pressed={on}
-                        className="relative grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-muted/60">
-                        {on && <span className="absolute inset-0 bg-brand/10 ring-1 ring-brand/40 ring-inset" />}
+                        className="relative grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 text-left">
                         <span className="relative"><PayeeAvatar p={x} size={38} /></span>
                         <span className="relative min-w-0">
-                          <span className="flex items-center gap-2">
-                            <span className="truncate text-sm font-medium" title={x.name}>{x.name}</span>
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="max-w-full truncate text-sm font-medium" title={x.name}>{x.name}</span>
                             {x.last.label && <Badge variant="outline" className="shrink-0 border-brand/50 text-brand">named</Badge>}
                             {x.last.cat === OWN && <Badge variant="outline" className="shrink-0" title="Category “Own transfer”: left out of income, expenses and spending">own transfer · not in totals</Badge>}
+                            {dir === 'out' && ruleFor(x.last)?.skip && <NotSpending />}
                           </span>
                           <span className="num block truncate text-xs text-muted-foreground">{x.last.cat} · {plural(x.n, 'time')} · last {x.last.date.slice(0, 10)}</span>
                         </span>
                         <span className="num relative text-right text-sm font-semibold">{baht(x.amt)}</span>
                       </button>
+                      {x.last.label && (
+                        <button type="button" aria-label={`Reset the name of ${x.name}`} onClick={(e) => resetPayee(e, x.key)}
+                          className="relative mr-2 inline-flex min-h-9 pointer-coarse:min-h-11 shrink-0 items-center gap-1.5 rounded-full border bg-card px-2.5 text-xs text-muted-foreground transition hover:text-neg active:scale-95">
+                          <RotateCcw className="size-3.5" /><span className="hidden sm:inline">Reset</span>
+                        </button>
+                      )}
                     </li>
                   )
                 })}
@@ -121,7 +139,7 @@ export function CustomTab() {
           </Card>
         </Reveal>
 
-        <div className="space-y-4 lg:sticky lg:top-20">
+        <div tabIndex={-1} className="space-y-4 outline-none lg:sticky lg:top-20">
           <Reveal delay={0.08}>
             <Card id="label-editor" data-od-id="label-editor" className="scroll-mt-20">
               <CardHeader>
@@ -131,7 +149,7 @@ export function CustomTab() {
               <CardContent>
                 <AnimatePresence mode="wait" initial={false}>
                   {tx ? (
-                    <motion.div key={payeeKey(tx)} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.22, ease: EASE }}>
+                    <motion.div key={txKey(tx)} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.22, ease: EASE }}>
                       {p && (
                         <div className="flex items-center gap-3">
                           <PayeeAvatar p={p} size={52} />
@@ -143,7 +161,8 @@ export function CustomTab() {
                       )}
                       <p className="eyebrow mt-4">Latest description</p>
                       <p className="mt-1 rounded-xl bg-muted/60 px-3 py-2 text-xs leading-relaxed break-words">{tx.desc}</p>
-                      <LabelForm key={tx.date + tx.desc + tx.amt + (selRule?.match ?? '')} tx={tx} rule={selRule} />
+                      <LabelForm key={tx.date + tx.desc + tx.amt + (selRule ? selRule.match + (selRule.only ?? '') : '')} tx={tx} rule={selRule}
+                        onSaved={() => { setSel(tx); setSelRule(undefined) }} />
                     </motion.div>
                   ) : <p className="py-8 text-center text-sm text-muted-foreground">No payees yet.</p>}
                 </AnimatePresence>
@@ -156,21 +175,28 @@ export function CustomTab() {
               <CardHeader>
                 <CardTitle>Your labels</CardTitle>
                 <CardDescription>{RULES.length ? `${plural(RULES.length, 'rule')}, applied to new statements too` : 'None yet: name a payee to add one.'}</CardDescription>
+                {RULES.length > 0 && (
+                  <CardAction>
+                    <button type="button" onClick={resetAll} className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1.5 rounded-full border px-3 text-xs text-neg transition hover:bg-muted active:scale-95">
+                      <RotateCcw className="size-3.5" />Reset all</button>
+                  </CardAction>
+                )}
               </CardHeader>
               {RULES.length > 0 && (
                 <CardContent>
                   <ul className="divide-y">
                     {RULE_STATS.map(({ r, rows, won, by }) => {
                       return (
-                        <li key={r.match} className="flex items-center gap-2 py-2">
-                          <button type="button" disabled={!rows.length} onClick={() => pick(rows.find((t) => ruleFor(t.desc) === r) ?? rows[0], r)} title={`Edit “${r.label}”`}
+                        <li key={r.match + (r.only ?? '')} className="flex items-center gap-2 py-2">
+                          <button type="button" disabled={!rows.length} onClick={() => pick(rows.find((t) => ruleFor(t) === r) ?? rows[0], r)} title={`Edit “${r.label}”`}
                             className="min-w-0 flex-1 rounded-lg px-1 py-0.5 text-left transition-colors hover:bg-muted/60 disabled:opacity-60">
-                            <span className="block truncate text-sm font-medium">{r.label}{r.cat && <span className="text-muted-foreground"> · {r.cat}</span>}</span>
-                            <span className="num block truncate text-xs text-muted-foreground" title={r.match}>contains “{r.match}” · {plural(won, 'transaction')}</span>
+                            <span className="block truncate text-sm font-medium">{r.label}{r.cat && <span className="text-muted-foreground"> · {r.cat}</span>}{r.skip && <span className="text-muted-foreground"> · not spending</span>}</span>
+                            <span className="num block truncate text-xs text-muted-foreground" title={r.match}>{r.only ? `only the payment of ${r.only.split('|')[1]}` : <>contains “{r.match}” · {plural(won, 'transaction')}</>}</span>
+                            {!r.only && noShop(r.match) && <span className="block text-xs text-neg">This text covers many different shops: remove it to name them one by one</span>}
                             {by && <span className="block text-xs text-neg">{rows.length - won} shown as “{by.label}”, a more specific label</span>}
                             {!rows.length && <span className="block text-xs text-muted-foreground">No transaction contains this text yet</span>}
                           </button>
-                          <button type="button" aria-label={`Remove label ${r.label}`} onClick={() => confirm(`Remove the label "${r.label}"?`) && saveRules(RULES.filter((x) => x !== r))}
+                          <button type="button" aria-label={`Remove label ${r.label}`} onClick={(e) => { if (confirm(`Remove the label "${r.label}"?`)) { park(e); saveRules(RULES.filter((x) => x !== r)) } }}
                             className="grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-neg">
                             <Trash2 className="size-4" />
                           </button>

@@ -11,17 +11,19 @@ import { APP, OPEN_APP, bridge, cn } from '@/lib/utils'
 export function Nav({ active, mobile }: { active: string; mobile?: boolean }) {
   return (
     <nav aria-label="Sections" data-od-id={mobile ? 'bottom-nav' : 'sidebar'}
-      className={cn('fixed z-40 flex gap-1.5 rounded-full border bg-card/85 p-1.5 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.3)] backdrop-blur-md',
-        mobile ? 'bottom-3 left-1/2 -translate-x-1/2 md:hidden' : 'left-4 top-1/2 hidden -translate-y-1/2 flex-col md:flex')}>
+      className={cn('fixed z-40 flex border bg-card/85 p-1.5 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.3)] backdrop-blur-md',
+        mobile ? 'bottom-3 left-1/2 -translate-x-1/2 rounded-[1.375rem] md:hidden' : 'left-4 gap-1.5 rounded-full top-1/2 hidden -translate-y-1/2 flex-col md:flex')}>
       {SECTIONS.map((s) => {
         const on = active === s.id
         return (
           <Tip key={s.id} label={s.label} side={mobile ? 'top' : 'right'}>
             <button type="button" onClick={() => goTo(s.id)} aria-label={s.label} aria-current={on ? 'location' : undefined}
-              className={cn('relative grid size-11 place-items-center rounded-full transition-colors duration-300',
+              className={cn('relative grid place-items-center transition-colors duration-300', mobile ? 'h-12 w-[min(4.25rem,(100vw-2rem)/5)] content-center gap-1 rounded-2xl' : 'size-11 rounded-full',
                 on ? 'text-white' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
-              {on && <span className="absolute inset-0 rounded-full bg-brand shadow-[0_8px_20px_-6px_var(--brand)]" />}
+              {on && <span className="absolute inset-0 rounded-[inherit] bg-brand shadow-[0_8px_20px_-6px_var(--brand)]" />}
               <s.icon className="relative size-[18px]" />
+              {/* touch has no hover to name an icon */}
+              {mobile && <span className="relative text-[10px] leading-none font-medium">{s.label}</span>}
             </button>
           </Tip>
         )
@@ -155,7 +157,7 @@ export function TopBar({ rows, year, tab, onTab, theme: [theme, pickTheme], onAd
         </Tip>
         {META.name && (
           <Tip label={[META.account, META.name].filter(Boolean).join(' · ')}>
-            <span className="grid size-11 select-none place-items-center rounded-full bg-brand text-[15px] font-semibold text-white">{initials(META.name)}</span>
+            <span role="img" aria-label={[META.account, META.name].filter(Boolean).join(' · ')} className="grid size-11 select-none place-items-center rounded-full bg-brand text-[15px] font-semibold text-white">{initials(META.name)}</span>
           </Tip>
         )}
       </div>

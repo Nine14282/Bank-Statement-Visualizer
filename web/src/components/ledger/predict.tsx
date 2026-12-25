@@ -92,7 +92,7 @@ export function Predict() {
                 {main == null ? 'Not running out' : `${main} day${main === 1 ? '' : 's'}`}
               </div>
               <div className="text-xs text-muted-foreground">
-                {main == null ? 'income is at least what you spend' : now.bal <= 0 ? 'balance is already empty' : `until about ${until(rate)}`}
+                {main == null ? (rate > 0 ? 'over 100 years at this rate' : net ? 'income is at least what you spend' : 'no spending in these days') : now.bal <= 0 ? 'balance is already empty' : `until about ${until(rate)}`}
               </div>
             </div>
           </div>

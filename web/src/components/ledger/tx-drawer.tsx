@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Sheet, SheetClose, SheetContent } from '@/components/ui/sheet'
-import { LATE_NOTE, RULES, TX, bankName, baht, lateNight, merchant, onData, ruleFor, rowsFor, saveRules, signed, type Rule, type Tx } from '@/lib/ledger'
+import { LATE_NOTE, RULES, TX, bankName, baht, lateNight, merchant, noShop, onData, payeeName, ruleFor, rowsFor, saveRules, signed, skipAlone, skippedAlone, txKey, useLedger, type Rule, type Tx } from '@/lib/ledger'
 import { cn } from '@/lib/utils'
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
@@ -12,46 +12,89 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
   </div>
 )
 
+export const NOT_SPENDING = 'Left out of your spend rate, “Spent this month” and how long your money lasts. It stays in Expenses, because it did leave the bank.'
+// Marks a row or payee whose money out isn't counted as spending.
+export const NotSpending = () => <Badge variant="outline" className="shrink-0" title={NOT_SPENDING}>not spending</Badge>
+
 const cats = () => [...new Set(TX.map((t) => t.cat))].sort()
 let CATS = cats()
 onData(() => { CATS = cats() })
 
 // Label editor: key it by tx (and rule) so the fields reset when another one is opened. Edits the label that wins
 // for this transaction, or `rule` when the caller picked a specific one (e.g. a label hidden by a broader one).
-export function LabelForm({ tx, rule = ruleFor(tx.desc) }: { tx: Tx; rule?: Rule }) {
+// Saving applies at once and the form stays, with a line saying so. onSaved: the rule list changed.
+export function LabelForm({ tx, rule: asked, onSaved }: { tx: Tx; rule?: Rule; onSaved?: () => void }) {
+  useLedger()
+  const picked = asked && RULES.includes(asked) ? asked : undefined   // saved over or removed meanwhile: the winning one
+  const rule = picked ?? ruleFor(tx)
+  const first = useRef<HTMLInputElement>(null)
+  const [done, setDone] = useState('')
+  const shopless = noShop(merchant(tx.desc))   // the bank's text covers many shops: name one payment at a time
+  const [only, setOnly] = useState(picked ? !!picked.only : !!rule?.only || shopless)
   const [match, setMatch] = useState(rule?.match ?? merchant(tx.desc))
   const [label, setLabel] = useState(rule?.label ?? '')
   const [cat, setCat] = useState(rule?.cat ?? '')
+  const [skip, setSkip] = useState(rule?.skip === true)
+  const name = label.trim() || (skip ? payeeName(tx) : '')   // ticking the box alone is enough to save
   const m = match.trim().toLowerCase()
-  const others = RULES.filter((r) => r !== rule)
-  const rows = m ? TX.filter((t) => t.desc.toLowerCase().includes(m)) : []
+  // a name for just this payment goes beside the wider label it had, not in its place
+  const others = only && rule && !rule.only ? RULES : RULES.filter((r) => r !== rule)
+  const rows = useMemo(() => (m ? rowsFor({ match: m, label: '' }) : []), [m])
   // rows a narrower label (its text in fewer rows) would keep, since the narrowest label wins (ledger.ts ruleFor)
-  const narrower = others.filter((r) => r.match && rowsFor(r).length < rows.length)
-  const taken = rows.filter((t) => narrower.some((r) => t.desc.toLowerCase().includes(r.match.toLowerCase()))).length
+  const narrower = others.filter((r) => r !== rule && (r.only || (r.match && rowsFor(r).length < rows.length)))
+  const kept = new Set(narrower.flatMap(rowsFor))
+  const taken = rows.filter((t) => kept.has(t)).length
   const hits = rows.length - taken
   const field = 'w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none transition-shadow focus:ring-2 focus:ring-ring/40'
   return (
     <form className="mt-4 space-y-2" onSubmit={(e) => {
       e.preventDefault()
-      if (m && label.trim()) saveRules([...others, { match: match.trim(), label: label.trim(), ...(cat.trim() && { cat: cat.trim() }) }])
-    }}>
+      if (!(only || m) || !name || !saveRules([...others, { match: only ? merchant(tx.desc) : match.trim(), ...(only && { only: txKey(tx) }), label: name, ...(cat.trim() && { cat: cat.trim() }), ...(skip && { skip }) }])) return
+      setLabel(name)
+      setDone(`Saved. ${only ? 'This payment now shows' : `${hits} transaction${hits === 1 ? ' now shows' : 's now show'}`} as “${name}”.`)
+      onSaved?.()
+    }} onChange={() => setDone('')}>
       <p className="eyebrow">Your label</p>
-      <input className={field} placeholder="e.g. Auntie Kaek – Thai food" aria-label="Label" value={label} onChange={(e) => setLabel(e.target.value)} />
-      <input className={field} placeholder="Category (optional)" aria-label="Category" list="ledger-cats" value={cat} onChange={(e) => setCat(e.target.value)} />
-      <datalist id="ledger-cats">{CATS.map((c) => <option key={c} value={c} />)}</datalist>
-      <label className="block text-xs text-muted-foreground">Apply to every description containing
-        <input className={cn(field, 'mt-1')} aria-label="Match text" value={match} onChange={(e) => setMatch(e.target.value)} />
+      <label className="block text-xs text-muted-foreground">Name
+        <input ref={first} required={!skip} pattern=".*\S.*" title="Type a name" className={cn(field, 'mt-1 text-foreground')} placeholder="e.g. Auntie Kaek – Thai food" value={label} onChange={(e) => setLabel(e.target.value)} />
       </label>
-      <p className="text-xs text-muted-foreground">Matches {hits} transaction{hits === 1 ? '' : 's'} now{taken ? ` (${taken} more keep a more specific label)` : ''}, and new ones as they arrive. Saved in this browser.</p>
+      <label className="block text-xs text-muted-foreground">Category (optional)
+        <input className={cn(field, 'mt-1 text-foreground')} list="ledger-cats" value={cat} onChange={(e) => setCat(e.target.value)} />
+      </label>
+      <datalist id="ledger-cats">{CATS.map((c) => <option key={c} value={c} />)}</datalist>
+      {(tx.amt < 0 || skip) && (
+        <label className="flex items-start gap-2 py-1 text-sm">
+          <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]" />
+          <span>Don't count as spending
+            <span className="block text-xs text-muted-foreground">{only ? 'This payment.' : 'Every matching payment.'} {NOT_SPENDING}</span></span>
+        </label>
+      )}
+      <label className="flex items-start gap-2 py-1 text-sm">
+        <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]" />
+        <span>Only this payment <span className="num text-xs text-muted-foreground">({tx.date} · {signed(tx.amt)})</span>
+          {shopless && <span className="block text-xs text-muted-foreground">The bank prints the same text for every shop that uses this bank, so it can't tell them apart. Untick only to give them all one name.</span>}</span>
+      </label>
+      {!only && <label className="block text-xs text-muted-foreground">Apply to every description containing
+        <input required pattern=".*\S.*" title="Type the text to look for" className={cn(field, 'mt-1 text-foreground')} value={match} onChange={(e) => setMatch(e.target.value)} />
+      </label>}
+      {only ? <p className="text-xs text-muted-foreground">Names one payment. Saved in this browser.</p> : <p className="text-xs text-muted-foreground">Matches {hits} transaction{hits === 1 ? '' : 's'} now{taken ? ` (${taken} more keep a more specific label)` : ''}, and new ones as they arrive. Saved in this browser.</p>}
       <div className="flex gap-2">
-        <button type="submit" disabled={!m || !label.trim()} className="rounded-full bg-brand px-4 py-2 text-sm font-medium text-white shadow-[0_8px_20px_-8px_var(--brand)] transition hover:brightness-110 active:scale-95 disabled:opacity-40 disabled:shadow-none">Save label</button>
-        {rule && <button type="button" onClick={() => confirm(`Remove the label "${rule.label}"?`) && saveRules(others)} className="rounded-full border px-4 py-2 text-sm text-neg transition hover:bg-muted active:scale-95">Remove</button>}
+        <button type="submit" className="pointer-coarse:min-h-11 rounded-full bg-brand px-4 py-2 text-sm font-medium text-white shadow-[0_8px_20px_-8px_var(--brand)] transition hover:brightness-110 active:scale-95">Save label</button>
+        {rule && <button type="button" onClick={() => {
+          if (!confirm(`Remove the label "${rule.label}"?`) || !saveRules(RULES.filter((r) => r !== rule))) return
+          setLabel(''); setCat(''); setSkip(false); setOnly(shopless); setMatch(merchant(tx.desc))
+          setDone('Label removed.')
+          first.current?.focus()   // this button may be gone now
+          onSaved?.()
+        }} className="rounded-full border px-4 py-2 text-sm text-neg transition hover:bg-muted active:scale-95">Remove</button>}
       </div>
+      <p role="status" className="text-xs text-pos">{done}</p>
     </form>
   )
 }
 
 export function TxDrawer({ tx, onClose }: { tx: Tx | null; onClose: () => void }) {
+  useLedger()   // a saved label or “not spending” shows here at once
   const [toast, setToast] = useState('')
   useEffect(() => {
     if (!toast) return
@@ -80,8 +123,16 @@ export function TxDrawer({ tx, onClose }: { tx: Tx | null; onClose: () => void }
 
             <div className={cn('display mt-6 text-5xl', tx.amt >= 0 ? 'text-pos' : 'text-neg')}>{signed(tx.amt)}</div>
             <div className="mt-2">
-              <Badge variant="outline">{tx.cat}</Badge>
+              <Badge variant="outline">{tx.cat}</Badge>{tx.skip && <> <NotSpending /></>}
             </div>
+            {/* one payment of a payee whose others are spending; all of them = the box in the label form below */}
+            {tx.amt < 0 && !ruleFor(tx)?.skip && (
+              <div className="mt-4 space-y-1.5">
+                <button type="button" onClick={() => { if (skipAlone(tx, !skippedAlone(tx))) setToast(skippedAlone(tx) ? 'Not counted as spending' : 'Counted as spending again') }} className="rounded-full border px-4 py-2 text-sm transition hover:bg-muted active:scale-95">
+                  {skippedAlone(tx) ? 'Count this one as spending again' : "Don't count this one as spending"}</button>
+                {!tx.skip && <p className="text-xs text-muted-foreground">Only this transaction. {NOT_SPENDING}</p>}
+              </div>
+            )}
 
             <hr className="my-6" />
             <Row label="Account">{bankName(tx.bank)}</Row>

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { motion } from 'motion/react'
 import { CategoryCard } from '@/components/ledger/categories'
 import { CustomTab } from '@/components/ledger/custom'
@@ -55,7 +55,7 @@ const hello = () => {
   return firstName ? `${part}, ${firstName}!` : `${part}!`
 }
 
-// The tab sits in the URL hash, so the reload after saving a label (saveRules) lands back on the same tab.
+// The tab sits in the URL hash, so a reload (new data, a new version) lands back on the same tab.
 const hashTab = (): Tab => (location.hash === '#custom' ? 'custom' : location.hash === '#plan' ? 'plan' : 'dashboard')
 
 function Ledger({ theme, onAdd, onSettings, inert }: {
@@ -123,12 +123,17 @@ const PredictCard = memo(Predict)
 const DashboardPage = memo(Dashboard)
 
 function Dashboard({ rows, year, setYear, term, setTerm, plan, onTab }: {
-  rows: Tx[]; year: string; setYear: (y: string) => void; term: string; setTerm: (t: string) => void; plan: PlanItem[]; onTab: (t: Tab) => void
+  rows: Tx[]; year: string; setYear: Dispatch<SetStateAction<string>>; term: string; setTerm: (t: string) => void; plan: PlanItem[]; onTab: (t: Tab) => void
 }) {
   const onPlan = useCallback(() => onTab('plan'), [onTab])
   // A payee's "Show" searches for it: the table's Income/Expense filter must not hide its rows (TxTable resets on resetKey).
   const [showKey, setShowKey] = useState(0)
   const showPayee = useCallback((t: string) => { setTerm(t); setShowKey((n) => n + 1) }, [setTerm])
+  // Spend rate's "See all" for a month: the same search, by date; a year filter that hides that month is lifted.
+  const showMonth = useCallback((k: string) => {
+    setYear((y) => (y === 'all' || k.startsWith(y) ? y : 'all'))
+    showPayee(k)
+  }, [setYear, showPayee])
   // The first paint is the top of the page (greeting, wallet, overview); the rest mounts right after it. Styling the
   // whole page up front kept the window blank for ~2 s in WebKitGTK.
   const later = useAfterPaint()
@@ -150,6 +155,9 @@ function Dashboard({ rows, year, setYear, term, setTerm, plan, onTab }: {
           <motion.div data-od-id="scope-filter" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, delay: 0.08, ease: EASE }}>
             <Segmented big label="Filter by year" value={year} onChange={setYear}
               options={[{ value: 'all', label: 'All years' }, ...YEARS.map((y) => ({ value: y, label: y }))]} />
+            {year !== 'all' && (
+              <p className="mt-1.5 max-w-xs text-xs text-muted-foreground">Spent this month, Money movement, Spend rate and How long will my money last don't follow the year.</p>
+            )}
           </motion.div>
         </div>
 
@@ -180,7 +188,7 @@ function Dashboard({ rows, year, setYear, term, setTerm, plan, onTab }: {
           </div>
         </section>
 
-        <Reveal><SpendRateCard /></Reveal>
+        <Reveal><SpendRateCard onShow={showMonth} /></Reveal>
         <Reveal><PredictCard /></Reveal>
         <Reveal><TxTable rows={rows} caption={`${s.n} transactions · ${range}`} term={term} onTerm={setTerm} resetKey={showKey} /></Reveal>
       </>}
@@ -243,7 +251,13 @@ export default function App() {
         onAdd={HOSTED ? () => setPanel('add') : undefined} onSettings={HOSTED ? () => setPanel('setup') : undefined} />
       {/* closed without an update of its own: catch up on any the listener pushed meanwhile (main.tsx); after the
           panel has left the page, which the update checks for */}
-      {panel && <Wizard mode={panel} onClose={() => { setPanel(null); setTimeout(() => (window as { __ledgerUpdate?: () => void }).__ledgerUpdate?.()) }} />}
+      {panel && <Wizard mode={panel} onClose={() => {
+        setPanel(null)
+        setTimeout(() => {
+          document.querySelector<HTMLElement>(`[data-od-id="${panel === 'add' ? 'add-statements' : 'settings'}"]`)?.focus()   // back on the button that opened it
+          ;(window as { __ledgerUpdate?: () => void }).__ledgerUpdate?.()
+        })
+      }} />}
     </>
   )
 }

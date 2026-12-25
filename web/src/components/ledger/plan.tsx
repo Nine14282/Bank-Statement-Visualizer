@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { Check, Plus, Search, Trash2 } from 'lucide-react'
 import { InfoTip } from '@/components/ledger/info'
@@ -8,12 +8,40 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { FIRST, LAST, addDays, baht, daysBetween, monthLabel, payees, useLedger } from '@/lib/ledger'
 import { expectedFor, newId, perMonth, type PlanItem } from '@/lib/plan'
-import { EASE } from '@/lib/utils'
+import { EASE, park } from '@/lib/utils'
 
 type Every = PlanItem['every']
 const LOOKBACK = 90  // days of history behind the suggested amounts
 const EVERY: { value: Every; label: string }[] = [{ value: 'day', label: 'Daily' }, { value: 'month', label: 'Monthly' }]
 const money = (s: string) => Math.max(0, Math.round((parseFloat(s) || 0) * 100) / 100)
+
+// Removing an item is one press, so it can be taken back: [remove, the “Removed … Undo” line]. The line takes the focus
+// from the button that went. Shared with the setup's Spending step.
+// oxlint-disable-next-line react/only-export-components -- one hook, not worth a file
+export function useRemoval(plan: PlanItem[], onPlan: (p: PlanItem[]) => void) {
+  const [gone, setGone] = useState<{ item: PlanItem; at: number } | null>(null)
+  const remove = (item: PlanItem) => {
+    setGone({ item, at: plan.indexOf(item) })
+    onPlan(plan.filter((x) => x.id !== item.id))
+  }
+  const line = gone && !plan.some((x) => x.key && x.key === gone.item.key) && (   // not once it was added again
+    <p key={gone.item.id} className="text-xs text-muted-foreground">Removed “{gone.item.name}”.{' '}
+      <button type="button" autoFocus aria-label={`Removed ${gone.item.name}. Undo`} className="font-medium text-foreground underline underline-offset-4 pointer-coarse:min-h-11"
+        onClick={(e) => { park(e); onPlan([...plan.slice(0, gone.at), gone.item, ...plan.slice(gone.at)]); setGone(null) }}>Undo</button>
+    </p>
+  )
+  return [remove, line] as const
+}
+
+// An item's amount: what you type stays as typed; only an amount above 0 is saved, and leaving the field shows the saved one.
+function AmountInput({ item, onAmount }: { item: PlanItem; onAmount: (n: number) => void }) {
+  const [text, setText] = useState<string | null>(null)
+  return (
+    <Input type="number" inputMode="decimal" min={0.01} step="any" aria-label={`Amount for ${item.name}`} className="num h-9 w-28 rounded-full text-right pointer-coarse:h-11"
+      value={text ?? item.amount} aria-invalid={text != null && !money(text)} onBlur={() => setText(null)}
+      onChange={(e) => { setText(e.target.value); if (money(e.target.value)) onAmount(money(e.target.value)) }} />
+  )
+}
 
 // "Expected Spending" tab: the list of daily / monthly spending that sets the full bar of "Spent this month".
 // Items come from the user's real payees (amount suggested from the last 90 days) or are typed in by hand.
@@ -40,7 +68,8 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
   const [every, setEvery] = useState<Every>('day')
   const add = (i: Omit<PlanItem, 'id'>) => onPlan([...plan, { ...i, id: newId() }])
   const edit = (id: string, patch: Partial<PlanItem>) => onPlan(plan.map((i) => (i.id === id ? { ...i, ...patch } : i)))
-  const ok = name.trim() && money(amount) > 0
+  const first = useRef<HTMLInputElement>(null)
+  const [remove, undo] = useRemoval(plan, onPlan)
 
   return (
     <div className="space-y-6 pt-4">
@@ -74,9 +103,9 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
           <Card data-od-id="plan-list">
             <CardHeader>
               <CardTitle>Your list</CardTitle>
-              <CardDescription>{plan.length ? `${plan.length} item${plan.length === 1 ? '' : 's'} · change the amount or how often any time` : 'Nothing yet: pick a payee on the right or add your own below.'}</CardDescription>
+              <CardDescription>{plan.length ? `${plan.length} item${plan.length === 1 ? '' : 's'} · change the amount or how often any time` : 'Nothing yet: add your own, or pick from your payments.'}</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-5">
+            <CardContent tabIndex={-1} className="space-y-5 outline-none">
               {plan.length > 0 && (
                 <ul className="divide-y rounded-2xl border">
                   {plan.map((i) => (
@@ -87,37 +116,38 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
                       </span>
                       <Segmented label={`How often for ${i.name}`} value={i.every} onChange={(v) => edit(i.id, { every: v })} options={EVERY} />
                       <label className="flex items-center gap-1 text-sm text-muted-foreground">฿
-                        <Input type="number" inputMode="decimal" min={0} step="any" aria-label={`Amount for ${i.name}`} className="num h-9 w-28 rounded-full text-right"
-                          value={i.amount} onChange={(e) => edit(i.id, { amount: money(e.target.value) })} />
+                        <AmountInput item={i} onAmount={(n) => edit(i.id, { amount: n })} />
                       </label>
-                      <button type="button" aria-label={`Remove ${i.name}`} onClick={() => onPlan(plan.filter((x) => x.id !== i.id))}
-                        className="grid size-10 place-items-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-neg">
+                      <button type="button" aria-label={`Remove ${i.name}`} onClick={() => remove(i)}
+                        className="grid size-10 pointer-coarse:size-11 place-items-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-neg">
                         <Trash2 className="size-4" />
                       </button>
                     </li>
                   ))}
                 </ul>
               )}
+              {undo}
 
               <form className="space-y-3 rounded-2xl bg-muted/50 p-4" onSubmit={(e) => {
                 e.preventDefault()
-                if (!ok) return
+                if (!name.trim() || !money(amount)) return
                 add({ name: name.trim(), amount: money(amount), every })
                 setName(''); setAmount('')
+                first.current?.focus()
               }}>
                 <p className="text-sm font-medium">Add your own</p>
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
                   <label className="space-y-1 text-xs text-muted-foreground">What
-                    <Input className="rounded-full" placeholder="e.g. Lunch, rent, phone bill" value={name} onChange={(e) => setName(e.target.value)} />
+                    <Input ref={first} required pattern=".*\S.*" title="Say what it is" className="rounded-full" placeholder="e.g. Lunch, rent, phone bill" value={name} onChange={(e) => setName(e.target.value)} />
                   </label>
                   <label className="space-y-1 text-xs text-muted-foreground">Amount (฿)
-                    <Input type="number" inputMode="decimal" min={0} step="any" className="num rounded-full text-right" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
+                    <Input required type="number" inputMode="decimal" min={0.01} step="any" className="num rounded-full text-right" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
                   </label>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <Segmented label="How often" value={every} onChange={setEvery} options={EVERY} />
-                  <button type="submit" disabled={!ok}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-medium text-white shadow-[0_8px_20px_-8px_var(--brand)] transition hover:brightness-110 active:scale-95 disabled:opacity-40 disabled:shadow-none">
+                  <button type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-medium text-white shadow-[0_8px_20px_-8px_var(--brand)] transition hover:brightness-110 active:scale-95 pointer-coarse:min-h-11">
                     <Plus className="size-4" />Add</button>
                 </div>
                 <p className="text-xs text-muted-foreground">Hand-added items count toward expected spending; use them for cash or anything not in your statements.</p>
@@ -141,7 +171,7 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
                   value={q} onChange={(e) => setQ(e.target.value)} />
               </div>
               <ul className="max-h-[36rem] divide-y overflow-y-auto rounded-2xl border">
-                {suggest.length === 0 && <li className="py-8 text-center text-sm text-muted-foreground">No payee matches. Add it by hand on the left.</li>}
+                {suggest.length === 0 && <li className="py-8 text-center text-sm text-muted-foreground">No payee matches. Add it by hand under “Your list”.</li>}
                 {suggest.map((p) => {
                   // last-90-day total when there is one, else this payee's average over the whole ledger
                   const r = recent.get(p.key)
@@ -150,7 +180,7 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
                   const perMo = Math.round((r ? (r.amt / Math.min(LOOKBACK, span)) * 30 : (p.amt / span) * 30) * 100) / 100
                   const on = listed.has(p.key)
                   return (
-                    <li key={p.key} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                    <li key={p.key} tabIndex={-1} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
                       <PayeeAvatar p={p} size={38} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium" title={p.name}>{p.name}</span>
@@ -158,10 +188,10 @@ export function PlanTab({ plan, onPlan }: { plan: PlanItem[]; onPlan: (p: PlanIt
                       </span>
                       {on ? <span className="inline-flex items-center gap-1 text-xs text-pos"><Check className="size-4" />On your list</span> : (
                         <span className="flex gap-1.5">
-                          <button type="button" onClick={() => add({ name: p.name, amount: perDay, every: 'day', key: p.key })}
+                          <button type="button" aria-label={`Add ${p.name}, daily ${baht(perDay)}`} onClick={(e) => { park(e); add({ name: p.name, amount: perDay, every: 'day', key: p.key }) }}
                             className="rounded-full border px-3 py-1.5 text-xs transition hover:bg-muted active:scale-95 pointer-coarse:min-h-11">
                             Daily <span className="num text-muted-foreground">{baht(perDay)}</span></button>
-                          <button type="button" onClick={() => add({ name: p.name, amount: perMo, every: 'month', key: p.key })}
+                          <button type="button" aria-label={`Add ${p.name}, monthly ${baht(perMo)}`} onClick={(e) => { park(e); add({ name: p.name, amount: perMo, every: 'month', key: p.key }) }}
                             className="rounded-full border px-3 py-1.5 text-xs transition hover:bg-muted active:scale-95 pointer-coarse:min-h-11">
                             Monthly <span className="num text-muted-foreground">{baht(perMo)}</span></button>
                         </span>

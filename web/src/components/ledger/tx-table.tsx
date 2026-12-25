@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -6,9 +6,9 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { LATE_NOTE, bankName, baht, descOf, lateNight, onData, pageItems, signed, TX, useLedger, type Tx } from '@/lib/ledger'
+import { LATE_NOTE, bankName, baht, descOf, lateNight, onData, pageItems, signed, DATA, TX, useLedger, type Tx } from '@/lib/ledger'
 import { cn } from '@/lib/utils'
-import { TxDrawer } from '@/components/ledger/tx-drawer'
+import { NotSpending, TxDrawer } from '@/components/ledger/tx-drawer'
 
 // New-row highlight. The dashboard hot-reloads (main.tsx), so "new" = not in the set of rows the last page load saw.
 // Rows get a stable key (date|amount|desc, #n for repeats) that is also the React key. First visit highlights nothing.
@@ -53,10 +53,10 @@ const CMP: Record<Key, (a: Tx, b: Tx) => number> = {
 
 const SORT_OPTIONS: { key: Key; label: string; ariaLabel: string }[] = [
   { key: 'date', label: 'Date', ariaLabel: 'Sort by date' },
-  { key: 'desc', label: 'Desc', ariaLabel: 'Sort by description' },
-  { key: 'cat', label: 'Cat', ariaLabel: 'Sort by category' },
-  { key: 'amt', label: 'Amt', ariaLabel: 'Sort by amount' },
-  { key: 'bal', label: 'Bal', ariaLabel: 'Sort by balance' },
+  { key: 'desc', label: 'Name', ariaLabel: 'Sort by description' },
+  { key: 'cat', label: 'Category', ariaLabel: 'Sort by category' },
+  { key: 'amt', label: 'Amount', ariaLabel: 'Sort by amount' },
+  { key: 'bal', label: 'Balance', ariaLabel: 'Sort by balance' },
 ]
 
 // Mount only one of table / card list: rendering both doubles ~1500 rows of DOM on every sort/filter.
@@ -131,10 +131,11 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
   const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 }>({ key: 'date', dir: -1 })
   const [page, setPage] = useState(1)
   // back to one page whenever the list itself changes (adjusting state during render, no extra effect pass); also when
-  // new data arrives live, on purpose: page 1 is where the new rows land, so the update is seen
-  const [seen, setSeen] = useState({ rows, term, filter, sort })
-  if (seen.rows !== rows || seen.term !== term || seen.filter !== filter || seen.sort !== sort) {
-    setSeen({ rows, term, filter, sort })
+  // new data arrives live, on purpose: page 1 is where the new rows land, so the update is seen. Saving a label is the
+  // same ledger (DATA) and the same rows, so the page you are on stays.
+  const [seen, setSeen] = useState({ data: DATA, first: rows[0], n: rows.length, term, filter, sort })
+  if (seen.data !== DATA || seen.first !== rows[0] || seen.n !== rows.length || seen.term !== term || seen.filter !== filter || seen.sort !== sort) {
+    setSeen({ data: DATA, first: rows[0], n: rows.length, term, filter, sort })
     setPage(1)
   }
   usePushDown(useLedger())
@@ -143,10 +144,12 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
     const t = term.trim().toLowerCase()
     const r = rows.filter((x) =>
       (filter === 'all' || (filter === 'in' ? x.amt >= 0 : x.amt < 0)) &&
-      (!t || x.desc.toLowerCase().includes(t) || x.cat.toLowerCase().includes(t) || !!x.label?.toLowerCase().includes(t) || bankName(x.bank).toLowerCase().includes(t)))
+      (!t || (/^\d{4}(-|$)/.test(t) && x.date.startsWith(t)) || x.desc.toLowerCase().includes(t) || x.cat.toLowerCase().includes(t) || !!x.label?.toLowerCase().includes(t) || bankName(x.bank).toLowerCase().includes(t)))
     return r.sort((a, b) => CMP[sort.key](a, b) * sort.dir)  // stable: ties keep ledger order
   }, [rows, term, filter, sort])
 
+  // Enter or Space opens a row, like a button (Space would scroll the page)
+  const openKey = (e: KeyboardEvent, r: Tx) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSel(r) } }
   // Same column toggles direction; a new column starts at its natural end (text A first, else biggest/newest).
   const click = (key: Key) =>
     setSort((s) => (s.key === key ? { key, dir: (-s.dir) as 1 | -1 } : { key, dir: key === 'desc' || key === 'cat' ? 1 : -1 }))
@@ -162,7 +165,7 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
     </TableHead>
   )
 
-  const from = (page - 1) * PAGE
+  const from = (Math.min(page, Math.ceil(shown.length / PAGE) || 1) - 1) * PAGE   // a label saved can shorten a search's list
   const view = shown.slice(from, from + PAGE)
   // a new page starts at the top of the card, not wherever the pager was
   const turn = (p: number) => {
@@ -183,7 +186,7 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input className="pl-9" placeholder="Search description, label, category, bank…" aria-label="Search transactions"
+                <Input className="pl-9" placeholder="Search name, bank, 2026-05…" aria-label="Search transactions"
                   value={term} onChange={(e) => onTerm(e.target.value)} />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-start">
@@ -197,7 +200,7 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
             </div>
             {!desktop && <div className="flex flex-wrap items-center gap-2">
               <span className="sr-only text-xs text-muted-foreground sm:not-sr-only">Sort by</span>
-              <ToggleGroup size="sm" variant="outline" value={[sort.key]}
+              <ToggleGroup size="sm" variant="outline" className="min-w-0 flex-1 flex-wrap" value={[sort.key]}
                 onValueChange={(v) => v[0] && click(v[0] as Key)} aria-label="Sort transactions by">
                 {SORT_OPTIONS.map((option) => (
                   <ToggleGroupItem key={option.key} value={option.key} aria-label={option.ariaLabel}>{option.label}</ToggleGroupItem>
@@ -226,7 +229,7 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
                 )}
                 {view.map((r) => (
                   <TableRow key={KEY.get(r)} data-k={KEY.get(r)} tabIndex={0} className={cn('cursor-pointer', fresh(r) && 'tx-new')} onClick={() => setSel(r)}
-                    onKeyDown={(e) => e.key === 'Enter' && setSel(r)}>
+                    onKeyDown={(e) => openKey(e, r)}>
                     <TableCell className="num whitespace-nowrap px-3 py-2 align-top text-xs text-muted-foreground">
                       {r.date.slice(0, 10)}<small className="block">{r.date.slice(11)}</small>
                     </TableCell>
@@ -235,7 +238,7 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
                       {lateNight(r) && <span title={LATE_NOTE} className="ml-1.5 inline-block rounded-full border px-1.5 text-xs text-muted-foreground align-middle">late-night</span>}
                     </TableCell>
                     <TableCell className="hidden px-3 py-2 align-top lg:table-cell">
-                      <Badge variant="outline">{r.cat}</Badge><small className="mt-1 block text-muted-foreground">{bankName(r.bank)}</small>
+                      <Badge variant="outline">{r.cat}</Badge>{r.skip && <> <NotSpending /></>}<small className="mt-1 block text-muted-foreground">{bankName(r.bank)}</small>
                     </TableCell>
                     <TableCell className={cn('num px-3 py-2 text-right align-top font-semibold', r.amt >= 0 ? 'text-pos' : 'text-neg')}>{signed(r.amt)}</TableCell>
                     <TableCell className="num px-3 py-2 text-right align-top text-muted-foreground">{r.bal == null ? '—' : baht(r.bal)}</TableCell>
@@ -246,14 +249,14 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
           </div> : <div className="rounded-lg border px-3">
             {shown.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">No transactions match your search.</p>}
             {view.map((r) => (
-              <article key={KEY.get(r)} data-k={KEY.get(r)} tabIndex={0} onClick={() => setSel(r)} onKeyDown={(e) => e.key === 'Enter' && setSel(r)}
+              <article key={KEY.get(r)} data-k={KEY.get(r)} tabIndex={0} onClick={() => setSel(r)} onKeyDown={(e) => openKey(e, r)}
                 className={cn(fresh(r) && 'tx-new', 'grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b py-2.5 last:border-b-0')}>
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium leading-snug">{r.label ?? descOf(r)}{lateNight(r) && <span title={LATE_NOTE} className="ml-1.5 inline-block rounded-full border px-1.5 text-xs text-muted-foreground align-middle">late-night</span>}</p>
                   {r.label && <p className="break-words text-xs text-muted-foreground">{descOf(r)}</p>}
                   <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="num text-xs text-muted-foreground">{r.date.slice(0, 10)} · {r.date.slice(11)} · {bankName(r.bank)}</span>
-                    <Badge variant="outline" className="max-w-40 truncate">{r.cat}</Badge>
+                    <span className="num text-xs text-muted-foreground">{[r.date.slice(0, 10), r.date.slice(11), bankName(r.bank)].filter(Boolean).join(' · ')}</span>
+                    <Badge variant="outline" className="max-w-40 truncate">{r.cat}</Badge>{r.skip && <NotSpending />}
                   </div>
                 </div>
                 <div className="text-right">
@@ -263,7 +266,7 @@ export function TxTable({ rows, caption, term, onTerm, resetKey }: { rows: Tx[];
               </article>
             ))}
           </div>}
-          <Pager label="Transaction pages" page={page} per={PAGE} total={shown.length} onTurn={turn} />
+          <Pager label="Transaction pages" page={from / PAGE + 1} per={PAGE} total={shown.length} onTurn={turn} />
         </CardContent>
         <TxDrawer tx={sel} onClose={() => setSel(null)} />
       </Card>

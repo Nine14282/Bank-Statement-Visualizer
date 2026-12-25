@@ -94,11 +94,11 @@ export function WalletStack({ s }: { s: Summary }) {
         <div>
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             Total balance
-            <InfoTip>Money in all your bank accounts now: each statement's last balance plus payment emails after it. The % compares it with the balance at the start of the period.</InfoTip>
+            <InfoTip>Money in all your bank accounts at the end of the period: each statement's last balance plus payment emails after it. The % compares it with the balance at the start of the period.</InfoTip>
             {change != null && <span className={cn('num rounded-full px-2 py-0.5 text-xs font-semibold', change >= 0 ? 'bg-pos/15 text-pos' : 'bg-neg/15 text-neg')}>{pct(change)}</span>}
           </div>
           <span className="display mt-1 block text-5xl sm:text-6xl">{baht(s.close)}</span>
-          <p className="num mt-1.5 text-xs text-muted-foreground">opened at {baht(s.open)}</p>
+          <p className="num mt-1.5 text-xs text-muted-foreground">{s.to && `on ${s.to} · `}opened at {baht(s.open)}</p>
         </div>
         {s.inc > 0 && (
           <div className="mt-auto space-y-3 border-t pt-4" data-od-id="bank-sources">
@@ -164,7 +164,7 @@ export function Overview({ s }: { s: Summary }) {
         </div>
         {top && view !== 'balance' && (
           <p className="text-sm text-muted-foreground">
-            You spend <b className="num text-foreground">{baht(avgExp)}</b> a month on average; most in <b className="text-foreground">{monthLabel(top.m)}</b> (<span className="num">{baht(top.exp)}</span>).
+            About <b className="num text-foreground">{baht(avgExp)}</b> goes out a month; most in <b className="text-foreground">{monthLabel(top.m)}</b> (<span className="num">{baht(top.exp)}</span>).
             {' '}{short ? <>Expenses beat income in <b className="text-foreground">{short} of {s.months.length}</b> months.</> : 'Income covered expenses every month.'}
           </p>
         )}
@@ -236,7 +236,7 @@ export function MonthSpend({ plan, onPlan }: { plan: PlanItem[]; onPlan: () => v
     <Card data-od-id="month-spend" className="min-w-0">
       <CardHeader>
         <CardTitle className="flex items-center gap-1.5">Spent this month
-          <InfoTip>Spending so far this month (cash withdrawals, lending and stock buys left out). The full bar is your expected spending for the month: daily items × days in the month + monthly items, from the Expected Spending tab. The line is what you'd expect to have spent by today: daily items for the days gone, monthly items in proportion.</InfoTip>
+          <InfoTip>Spending so far this month (cash withdrawals, lending, stock buys and anything you marked “not spending” left out). The full bar is your expected spending for the month: daily items × days in the month + monthly items, from the Expected Spending tab. The line is what you'd expect to have spent by today: daily items for the days gone, monthly items in proportion.</InfoTip>
         </CardTitle>
         <CardDescription>From {dm(t.from)} to {dm(t.end)} · excludes cash, lending &amp; stock</CardDescription>
         <CardAction><RoundLink label="Spend rate" to="spend-rate"><Gauge className="size-4" /></RoundLink></CardAction>

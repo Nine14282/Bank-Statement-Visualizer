@@ -5,6 +5,11 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+// Focus the nearest container marked tabIndex={-1}, before the control you just used goes away (a removed row, a form that
+// closes): otherwise focus falls to the page's top and Tab starts over.
+export const park = (e: { currentTarget: Element }) =>
+  e.currentTarget.closest<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true })
+
 // Shared ease-out curve for motion animations (fast start, long settle).
 export const EASE = [0.16, 1, 0.3, 1] as const
 

@@ -25,7 +25,7 @@ export function CategoryCard({ title, caption, list, color }: { title: string; c
         <CardTitle>{title}</CardTitle>
         <CardDescription>{caption}</CardDescription>
         <CardAction>
-          <ToggleGroup size="sm" variant="outline" value={[mode]} onValueChange={(v) => v[0] && setMode(v[0] as Mode)}>
+          <ToggleGroup size="sm" variant="outline" aria-label={`Sort “${title}” by`} value={[mode]} onValueChange={(v) => v[0] && setMode(v[0] as Mode)}>
             <ToggleGroupItem value="amt">Amount</ToggleGroupItem>
             <ToggleGroupItem value="n">Count</ToggleGroupItem>
             <ToggleGroupItem value="name">A–Z</ToggleGroupItem>
