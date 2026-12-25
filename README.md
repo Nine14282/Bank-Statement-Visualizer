@@ -7,8 +7,8 @@ expense, balance over time, categories, monthly spend rate, a searchable transac
 statement month looks missing. Transfers between your two accounts are marked "Own transfer" and left out of income
 and spending.
 
-Everything runs on your computer. Nothing is uploaded. The only network use is the install and the optional,
-read-only Gmail download.
+Everything runs on your computer. Nothing is uploaded. The only network use is the install and two things you turn on
+yourself: the read-only Gmail download and the check for new versions.
 
 > **Status:** tested on Linux. macOS and Windows are written for but not yet tested on a real machine: expect rough
 > edges, and please report them.
@@ -72,6 +72,7 @@ The app opens a short setup (about 2 minutes):
   are fine.
 - **Settings** (the gear): statements (remove any you don't want), expected spending, passwords, Gmail, **Open data
   folder**, **Delete all my data**. Gmail keys and the data folder stay hidden until you press **Show** and confirm.
+- **Updates**: the app asks once whether it may look for new versions ([below](#update)).
 - **Theme**: the sun / moon button in the top bar. Light is the default.
 - **Export CSV** (top bar) saves the ledger for Excel.
 - Opening the app while it is open brings its window to the front.
@@ -150,8 +151,18 @@ While it runs, the app's own listener steps aside (reopen the window to see new 
 
 ## Update
 
+The app can do it: say **Yes** when it asks, or turn it on in **Settings → last step → Updates**. It then looks on GitHub
+each time it opens and downloads a new version. **Nothing installs until you press Update** (top bar) or **Restart to
+update** (Settings): the app closes, updates and opens again. Your data stays. **Check for updates** there works with the
+setting off too.
+
+By hand, also for versions before this was added:
+
 - **Windows:** run a newer `StatementVisualizer-Setup.exe` (the same command as Install). Your data stays.
 - **Linux / macOS:** in the project folder, `git pull`, then open the app (it updates its packages by itself).
+
+The app doesn't update a portable zip, or a clone with its own commits, another branch, or edits to the same files. It says
+so and links to the release.
 
 The first run after an update may read every PDF once more.
 
@@ -189,6 +200,7 @@ next update.
 | `LEDGER_CASH_REF` | the account number of your own cash channel → "Cash withdrawal / Cash deposit" |
 | `LEDGER_PEER_REF` | someone you lend to → "Lent out / Loan repaid to me" |
 | `LEDGER_STOCK_REF` | your investment account → "Stock investment / Stock return" |
+| `AUTO_UPDATE` | `on` or `off`: look for new versions of the app (what Settings → Updates saves) |
 | `KTB_PW`, `KBANK_PW` | the PDF passwords (what *Remember* saves) |
 
 Just one or two new transactions? **Add statements → Add one transaction by hand** (money in or out, a bank or cash),
@@ -254,6 +266,8 @@ only on purpose.
 - In the app window, Add statements and Settings talk to the app directly; no server runs. The browser fallback
   runs a small server on 127.0.0.1 (this computer only, port 47613): its printed link works once and becomes a
   private cookie, and it stops a few minutes after its tab is closed.
+- Updates are off until you turn them on. The check sends nothing about you or your data; GitHub sees your internet
+  address. The app only installs what is signed with the project's own key (Ed25519), and never an older version.
 - Passwords stay in memory unless you tick *Remember* (then they are saved, as plain text, in `.env`).
 
 ## Adding a bank
@@ -319,8 +333,25 @@ A portable `StatementVisualizer-windows.zip` is on each release: extract it into
 Downloads, Documents or `Program Files`) and run the `.exe` there.
 
 **Releasing:** pushing a `v*` tag (e.g. `v1.0.0`) builds, smoke-tests (`StatementVisualizer.exe --smoke`), installs and
-uninstalls silently, runs every CI check on the tagged commit, and only if all of it passes publishes Setup, the zip and `SHA256SUMS.txt`
-([`windows-build.yml`](.github/workflows/windows-build.yml)). Optional:
+uninstalls silently, runs every CI check on the tagged commit, and only if all of it passes signs the update and publishes Setup, the zip,
+`SHA256SUMS.txt`, `update.json` and `update.json.sig` ([`windows-build.yml`](.github/workflows/windows-build.yml)).
+
+**The update signing key**, needed once before the first release (without it a tag publishes nothing):
+
+1. Make two keys, the one in use and a spare: `openssl genpkey -algorithm ed25519 -out update-key.pem`, and the same with
+   `update-key-spare.pem`. Do it outside the project folder and never commit them.
+2. Print each public half, `openssl pkey -in update-key.pem -pubout -outform DER | tail -c 32 | base64`, and put both in
+   `PUBLIC_KEYS` in `workspace/self_update.py`.
+3. GitHub → **Settings → Environments → New environment** `release`: *Required reviewers* = you, *Deployment branches and
+   tags* = tags `v*`, and the secret `UPDATE_SIGNING_KEY` = all of `update-key.pem`. Each release then waits for your approval.
+4. Keep both files offline (a password manager) and delete them from the disk. If the first is lost or leaked, sign with
+   the spare and release a version whose `PUBLIC_KEYS` has the spare and a new one: installed copies already trust the spare.
+5. **Settings → General → Releases → Enable release immutability**, so a published release and its tag can't be changed.
+
+A bad release: mark the one before it as *Latest* on GitHub, which stops it spreading, then release a fix. Copies that
+have it stay on it until then (never an older version).
+
+Optional:
 
 - **Code signing** (free for open source): join the [SignPath Foundation](https://signpath.org/), set up the
   configurations in `.signpath/artifact-configurations/` and a `release-signing` policy, then add the variables
