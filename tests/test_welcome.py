@@ -127,6 +127,28 @@ def test_api_answers_with_cookie_header_and_host(web, cookie):
 # --- in the app window, Api answers only while the window shows our own page (app.our_page) ---
 
 
+def test_update_calls_need_the_session_and_ignore_the_lock(web, cookie, monkeypatch):
+    seen = []
+    monkeypatch.setattr(welcome.self_update, "handle", lambda path, data: seen.append(path) or {"state": "idle"})
+    assert web("POST", "/api/update").status == 403
+    assert web("POST", "/api/update", cookie, setup=False).status == 403
+    assert seen == []
+    with welcome.LOCK:  # a build or a Gmail fetch is running
+        assert web("POST", "/api/update", cookie).status == 200
+    assert seen == ["/api/update"]
+
+
+def test_installing_an_update_waits_for_a_build_and_then_ends_with_its_exit_code(web, cookie, monkeypatch):
+    monkeypatch.setattr(welcome, "EXIT", {"code": 0})
+    assert web("POST", "/api/update/install", cookie).status == 400  # nothing is ready
+    monkeypatch.setattr(welcome.self_update, "handle", lambda path, data: {"ok": True})
+    with welcome.LOCK:
+        assert web("POST", "/api/update/install", cookie).status == 400
+    assert welcome.EXIT["code"] == 0
+    assert web("POST", "/api/update/install", cookie).status == 200
+    assert welcome.EXIT["code"] == welcome.self_update.UPDATE_EXIT == 4
+
+
 @pytest.fixture
 def shows(monkeypatch):
     import app

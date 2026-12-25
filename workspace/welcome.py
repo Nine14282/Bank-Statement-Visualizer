@@ -26,6 +26,7 @@ the wizard or the dashboard from that, web/src/components/setup/wizard.tsx) and 
   POST /api/clear            {confirm: "DELETE"}: delete all your data (launcher.py clear), then this app closes
   POST /api/finish           {theme, plan}: save the choices (each only if sent), build the ledger + dashboard; the
                              setup page then opens it and stops
+  POST /api/update...        updates of the app itself (self_update.py's handle)
   GET  /api/progress         what the build is doing ({stage, done, total}), polled by the page while it runs
 
 Only this computer can reach it (127.0.0.1, port PORT). The printed link carries a random one-time token: the
@@ -56,6 +57,7 @@ from urllib.parse import parse_qs, urlparse
 import pdfplumber
 
 import config  # loads the project's env settings into os.environ
+import self_update
 import update_statement
 from banks import manual_bank, typed
 from build_dashboard import EXPECTED, OUT, build
@@ -83,6 +85,7 @@ PORT = 47613
 IDLE = 180  # seconds without a word from the page, then the server stops (a hidden tab's timers slow to once a minute)
 LAST = [time.monotonic()]  # when the page last asked anything
 TOKEN = secrets.token_urlsafe(24)  # one-time: in the printed link, good for the first visit only
+EXIT = {"code": 0}  # what main() returns once the server has stopped (Handler.update)
 SESSION = secrets.token_urlsafe(32)  # the cookie that visit gets; never printed or put in a URL
 TOKEN_USED = threading.Event()
 MAX_PDF = 30 * 1024 * 1024
@@ -572,6 +575,8 @@ class Handler(BaseHTTPRequestHandler):
         if size > MAX_PDF:
             return self.json({"error": "That file is over 30 MB."}, 413)
         body = self.rfile.read(size)
+        if url.path.startswith("/api/update"):  # no LOCK: finish() and Gmail hold it for long
+            return self.update(url.path, body)
         try:
             with LOCK:
                 scan(quiet=True)
@@ -580,6 +585,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": str(e)}, 400)
         if out is None:
             return self.send(404, b"not found", "text/plain")
+        self.json(out)
+
+    def update(self, path: str, body: bytes):
+        """The /api/update* calls (self_update.py), as app.py's Api.update: installing stops this server, and main()
+        returns UPDATE_EXIT for launcher.py."""
+        try:
+            out = self_update.handle(path, json.loads(body or b"{}"))
+            if path == "/api/update/install" and LOCK.locked():
+                raise ValueError("Your dashboard is still being updated. Try again in a minute.")
+        except ValueError as e:
+            return self.json({"error": str(e)}, 400)
+        if out is None:
+            return self.send(404, b"not found", "text/plain")
+        if path == "/api/update/install":
+            EXIT["code"] = self_update.UPDATE_EXIT
+            threading.Timer(1, self.server.shutdown).start()  # the page says so first
         self.json(out)
 
 
@@ -635,7 +656,7 @@ def main() -> int:
         say("Closed. Open Statement Visualizer again to continue.")
         return 0
     print(f"Dashboard: {OUT}")
-    return 0
+    return EXIT["code"]
 
 
 if __name__ == "__main__":

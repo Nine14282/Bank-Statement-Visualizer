@@ -73,6 +73,8 @@ Name: "{autodesktop}\Statement Visualizer"; Filename: "{app}\StatementVisualizer
 Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime..."; Flags: waituntilterminated; Check: WebView2Missing
 #endif
 Filename: "{app}\StatementVisualizer.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Statement Visualizer}"; Flags: nowait postinstall skipifsilent
+; An update the app itself started (launcher.py, install_update): silent, and the app opens again after it.
+Filename: "{app}\StatementVisualizer.exe"; WorkingDir: "{app}"; Flags: nowait; Check: Relaunch
 
 [Code]
 // Microsoft's check for an installed WebView2 runtime: a "pv" version under its EdgeUpdate client key, per machine
@@ -90,6 +92,28 @@ end;
 function WebView2Missing: Boolean;
 begin
   Result := not (HasVersion(HKLM32) or HasVersion(HKCU));
+end;
+
+// --- an update started by the app itself: StatementVisualizer-Setup.exe /SILENT /RELAUNCH=1 ------------------------
+
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
+// The app starts this Setup as the last thing it does. Runs before Setup looks for AppMutex: give the app up to 30
+// seconds to be gone, instead of asking to close it. Still there after that (another one runs): Setup asks as usual.
+function InitializeSetup: Boolean;
+var
+  N: Integer;
+begin
+  Result := True;
+  N := 0;
+  while Relaunch and (N < 120) and CheckForMutexes('StatementVisualizer') do
+  begin
+    Sleep(250);
+    N := N + 1;
+  end;
 end;
 
 // --- the install folder: only one of its own ---------------------------------------------------------------------

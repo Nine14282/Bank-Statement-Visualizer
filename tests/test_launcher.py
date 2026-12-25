@@ -216,3 +216,81 @@ def test_sv_root_redirects_root_and_cwd(tmp_path):
 
 def test_root_is_the_repo_without_sv_root(tmp_path):
     assert _root_and_cwd(tmp_path) == (os.path.realpath(REPO),) * 2
+
+
+# --- install_update() ----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def run(launcher, monkeypatch, tmp_path):
+    """run_cmd() in the app's window mode with everything it starts stubbed: run["app"] = the app's exit codes, in order."""
+    os.makedirs(tmp_path / "workspace" / ".app" / "update")
+    os.makedirs(tmp_path / ".venv" / "bin")
+    got = {"app": [], "installed": []}
+    monkeypatch.setattr(launcher, "FROZEN", False)
+    monkeypatch.setattr(launcher, "WIN", False)
+    monkeypatch.setattr(launcher, "VPY", __file__)  # there
+    monkeypatch.setattr(launcher, "reqs_text", lambda mode: b"")
+    (tmp_path / ".venv" / "requirements.installed").write_bytes(b"")
+    monkeypatch.setattr(launcher, "installed_mode", lambda: "app")
+    monkeypatch.setattr(launcher, "py", lambda name, *a, **k: 0 if name == "build_dashboard" else got["app"].pop(0))
+    got["real"] = launcher.install_update
+    monkeypatch.setattr(launcher, "install_update", lambda args: got["installed"].append(args) or 0)
+    return got
+
+
+@pytest.mark.parametrize(
+    ("codes", "result", "installs"),
+    [([0], 0, 0), ([1], 1, 0), ([4], 0, 1), ([3, 0], 0, 0), ([3, 4], 0, 1), ([134, 0], 0, 0)],
+)
+def test_only_exit_code_4_installs_an_update(launcher, run, codes, result, installs):
+    run["app"] += codes  # 3 and 134: no window, so welcome runs next
+    assert launcher.run_cmd(["--app"]) == result
+    assert run["installed"] == [["--app"]] * installs and run["app"] == []
+
+
+def test_a_clone_is_fast_forwarded_and_the_new_launcher_runs(launcher, run, monkeypatch, tmp_path):
+    (tmp_path / "workspace" / ".app" / "update" / "update.json").write_text('{"commit": "%s"}' % ("a" * 40))
+    ran = []
+    monkeypatch.setattr(
+        launcher.subprocess, "run", lambda argv, **k: ran.append(argv) or subprocess.CompletedProcess(argv, 0, "", "")
+    )
+    monkeypatch.setattr(launcher.subprocess, "call", lambda argv, **k: ran.append(argv) or 7)
+    assert run["real"](["--app"]) == 7
+    assert ran[0][:2] == ["git", "-C"] and ran[0][3:] == ["merge", "--ff-only", "--quiet", "a" * 40]
+    assert ran[1][1:] == [os.path.abspath(launcher.__file__), "run", "--app"]
+
+
+@pytest.mark.parametrize("manifest", [None, '{"commit": "--exec=x"}', '{"commit": "' + "a" * 40 + '"}'])
+def test_a_failed_update_opens_the_old_version_and_says_why(launcher, run, monkeypatch, tmp_path, manifest):
+    folder = tmp_path / "workspace" / ".app" / "update"
+    if manifest:
+        (folder / "update.json").write_text(manifest)
+    monkeypatch.setattr(
+        launcher.subprocess, "run", lambda argv, **k: subprocess.CompletedProcess(argv, 1, "", "would be overwritten")
+    )
+    run["app"].append(0)
+    assert run["real"](["--app"]) == 0
+    assert run["app"] == []  # the app was opened again
+    assert (folder / "failed").read_text()
+
+
+@pytest.mark.parametrize("genuine", [True, False])
+def test_the_build_runs_only_a_verified_setup(launcher, run, monkeypatch, genuine):
+    import self_update
+
+    def verified():
+        if not genuine:
+            raise self_update.Refused("changed")
+        return "Setup.exe"
+
+    ran = []
+    monkeypatch.setattr(launcher, "FROZEN", True)
+    monkeypatch.setattr(launcher, "prepare", lambda: None)
+    monkeypatch.setattr(self_update, "verified_setup", verified)
+    monkeypatch.setattr(launcher, "detach", ran.append)
+    monkeypatch.setenv("PYINSTALLER_RESET_ENVIRONMENT", "")
+    run["app"].append(0)
+    assert run["real"](["--app"]) == 0
+    assert ran == ([["Setup.exe", "/SILENT", "/SP-", "/NORESTART", "/RELAUNCH=1"]] if genuine else [])
+    assert run["app"] == ([0] if genuine else [])

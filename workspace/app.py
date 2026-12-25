@@ -25,6 +25,7 @@ import threading
 from pathlib import Path
 
 import config  # loads the project's env settings into os.environ
+import self_update
 
 PAGE = Path(config.ROOT) / "web" / "dist" / "index.html"
 STORE = os.path.join(config.WORK, ".app")  # the window's browser storage (Linux, Windows)
@@ -85,6 +86,9 @@ def our_page(windows: bool = os.name == "nt") -> bool:
     return shown.scheme == "file" and same(path) == same(unquote(ours.path))
 
 
+EXIT = {"code": 0}  # what main() returns once the window has closed (Api.update)
+
+
 class Api:
     """Add statements and Settings in this window (App.tsx opens the wizard over the dashboard) call
     window.pywebview.api.call() instead of welcome.py's server: same handlers, no port, no login link. PDFs arrive base64-encoded."""
@@ -116,6 +120,8 @@ class Api:
                 f.write(mode)
 
     def call(self, path: str, name: str = "", data=None) -> dict:
+        if path.startswith("/api/update"):  # asked at every start: before the import below
+            return self.update(path, data)
         import welcome  # pdfplumber & co. load on the first call, not at every app start
 
         if path == "/api/progress":
@@ -124,10 +130,8 @@ class Api:
             return {"error": "This page can't change your statements."}
         import webview
 
-        if path == "/api/clear":
-            stop_gmail(wait=True)  # its log is part of what gets deleted (and Windows won't delete a file open in it)
-            if GMAIL["proc"] and GMAIL["proc"].poll() is None:  # still in a long fetch: it would write the data back
-                return {"error": "Gmail is still fetching. Try again in a minute."}
+        if path == "/api/clear" and gmail_busy():  # its log is part of what gets deleted, and it would write data back
+            return {"error": GMAIL_BUSY}
         try:
             body = base64.b64decode(data or "") if path == "/api/upload" else json.dumps(data or {}).encode()
             if len(body) > welcome.MAX_PDF:
@@ -144,6 +148,28 @@ class Api:
         if path == "/api/clear" and out.get("ok"):
             # the page clears its own storage and says goodbye first; the next start is a fresh setup
             threading.Timer(2, webview.windows[0].destroy).start()
+        return out
+
+    def update(self, path: str, data) -> dict:
+        """The /api/update* calls (self_update.py). Installing: this window closes, main() returns UPDATE_EXIT, and
+        launcher.py installs the update and opens the app again."""
+        if not our_page():
+            return {"error": "This page can't update the app."}
+        try:
+            out = self_update.handle(path, data or {})
+        except ValueError as e:
+            return {"error": str(e)}
+        if out is None:
+            return {"error": f"Unknown request {path}."}
+        if path == "/api/update/install":
+            import webview
+
+            if "welcome" in sys.modules and sys.modules["welcome"].LOCK.locked():
+                return {"error": "Your dashboard is still being updated. Try again in a minute."}
+            if gmail_busy():
+                return {"error": GMAIL_BUSY}
+            EXIT["code"] = self_update.UPDATE_EXIT
+            threading.Timer(1, webview.windows[0].destroy).start()  # the page says so first
         return out
 
 
@@ -276,6 +302,15 @@ def stop_gmail(wait: bool = False) -> None:
         if wait:
             with contextlib.suppress(Exception):
                 GMAIL["proc"].wait(30)
+
+
+GMAIL_BUSY = "Gmail is still fetching. Try again in a minute."
+
+
+def gmail_busy() -> bool:
+    """Stops Gmail, for something that can't run next to it; True when a long fetch still goes on after that."""
+    stop_gmail(wait=True)
+    return bool(GMAIL["proc"]) and GMAIL["proc"].poll() is None
 
 
 def only_window(on_raise):
@@ -426,7 +461,7 @@ def main() -> int:
         show_console(True)
         print(f"No app window ({type(e).__name__}: {e}).", file=sys.stderr)
         return 3  # run.sh: the app in the browser instead
-    return 0
+    return EXIT["code"]
 
 
 if __name__ == "__main__":

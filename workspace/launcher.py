@@ -18,6 +18,7 @@ Two ways to run it, with the same commands:
 """
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -42,6 +43,7 @@ MAC = sys.platform == "darwin"
 LINUX = sys.platform.startswith("linux")
 VPY = os.path.join(".venv", "Scripts", "python.exe") if WIN else os.path.join(".venv", "bin", "python")
 TTY_IN = bool(sys.stdin) and sys.stdin.isatty()
+UPDATE = 4  # self_update.UPDATE_EXIT: the app closed to install its update (install_update)
 LINK_NAME = "statement-visualizer"  # the Linux app-menu entry; app.py names its window and Qt folders the same
 
 os.chdir(ROOT)
@@ -402,12 +404,14 @@ def run_cmd(args):
         if own_console():  # a double-click: the app hides this console window once its own window is up
             os.environ["SV_HIDE_CONSOLE"] = "1"
         code = py("app")
-        if os.environ.get("SV_HIDE_CONSOLE") and code not in (0, 3):
+        if os.environ.get("SV_HIDE_CONSOLE") and code not in (0, 3, UPDATE):
             # app.py died without showing it again (a crash of the web view): show it, or the "Press Enter" pause
             # below would wait in a hidden window, keeping this .exe and its mutex alive.
             import ctypes
 
             ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 5)  # SW_SHOW
+        if code == UPDATE:
+            return install_update(args)
         # 3 = app.py found no window possible (also how abort() ends on Windows); 134 = Qt aborted (Linux, macOS)
         if code not in (3, 134):
             return code
@@ -419,7 +423,8 @@ def run_cmd(args):
     # first-time setup); --rebuild, --password= or a script with no terminal rebuild here.
     if not rebuild and not rest and (app or TTY_IN or not os.path.exists(ledger)):
         say(f"Opening Statement Visualizer in your browser ({cmd('run')} --rebuild rebuilds without it)")
-        return py("welcome")
+        code = py("welcome")
+        return install_update(args) if code == UPDATE else code
 
     os.makedirs("Statement", exist_ok=True)
     if not any(n.lower().endswith(".pdf") for n in os.listdir("Statement")):
@@ -434,6 +439,49 @@ def run_cmd(args):
     print()
     say(f"Done. Dashboard: double-click Dashboard.html in {ROOT}")
     return 0
+
+
+def install_update(args):
+    """The app got a newer version ready (self_update.py) and closed so that it can be installed: do it, then open the app
+    again as before (args: this run's). If it doesn't work, the version already here opens and says why.
+    Windows, the build: Setup replaces this very .exe, so it runs on its own; it waits until this process is gone and
+    opens the new version (/RELAUNCH, statement-visualizer.iss). A git clone: a fast-forward to the signed commit,
+    then the new launcher takes over (it also installs changed packages)."""
+    say("Installing the update")
+    folder = os.path.join("workspace", ".app", "update")
+    try:
+        if FROZEN:
+            import self_update
+
+            setup_exe = self_update.verified_setup()
+            # The new version starts from Setup, not as a part of this process (PyInstaller's docs), with its own console
+            os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            os.environ.pop("SV_HIDE_CONSOLE", None)
+            detach([setup_exe, "/SILENT", "/SP-", "/NORESTART", "/RELAUNCH=1"])
+            return 0
+        with open(os.path.join(folder, "update.json"), encoding="utf-8") as f:
+            commit = json.load(f)["commit"]  # self_update.py checked its signature, and that this is what it fetched
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("no commit")
+        code_folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        r = subprocess.run(
+            ["git", "-C", code_folder, "merge", "--ff-only", "--quiet", commit],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if r.returncode:
+            print(r.stderr or r.stdout, file=sys.stderr)
+            # The page shows this: the first line (the rest is advice for a terminal), without where the folder is
+            raise OSError((r.stderr or r.stdout).strip().partition("\n")[0].replace(code_folder, "…")[:200])
+    except Exception as e:  # whatever it was: the user gets their app back
+        print(f"The update wasn't installed: {e}", file=sys.stderr)
+        with contextlib.suppress(OSError), open(os.path.join(folder, "failed"), "w", encoding="utf-8") as f:
+            f.write(str(e))
+        return run_cmd(args)
+    ok("updated")
+    return subprocess.call([sys.executable, os.path.abspath(__file__), "run", *args])
 
 
 # --- gmail ---------------------------------------------------------------------------------------------------------
@@ -732,8 +780,8 @@ def run_script(argv):
 
 
 def smoke_modules():
-    """What the build must contain, for --smoke: every config.SCRIPTS module, plus the packages app.py and fetch_gmail.py
-    import only when they run (so importing the scripts alone doesn't prove them) and webview, the app window (Windows)."""
+    """What the build must contain, for --smoke: every config.SCRIPTS module, plus the packages app.py, fetch_gmail.py and
+    self_update.py import only when they run (so importing the scripts alone doesn't prove them) and webview, the app window (Windows)."""
     import config
 
     return [
@@ -741,6 +789,8 @@ def smoke_modules():
         "pdfplumber",
         "google.auth.transport.requests",
         "google_auth_oauthlib",
+        "cryptography.hazmat.primitives.asymmetric.ed25519",  # self_update.py, as is requests
+        "requests",
         *(["webview"] if WIN else []),
     ]
 

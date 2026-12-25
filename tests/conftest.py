@@ -29,6 +29,7 @@ for _k in (
     "ACCOUNT_LABEL",
     "ACCOUNT_HOLDER",
     "THEME",
+    "AUTO_UPDATE",
 ):
     os.environ.pop(_k, None)
 atexit.register(shutil.rmtree, _ROOT, ignore_errors=True)  # also runs when pytest is interrupted

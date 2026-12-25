@@ -25,6 +25,11 @@ WIN = sys.platform == "win32"
 # Every workspace script, so --script can run any of them; launcher.py's analysis doesn't import them itself.
 scripts = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(WORKSPACE, "*.py")))
 
+# The version the program says it is (self_update.py compares it with the latest release's). CI sets SV_VERSION.
+version_txt = os.path.join(workpath, "version.txt")
+with open(version_txt, "w", encoding="utf-8") as f:
+    f.write(os.environ.get("SV_VERSION", "0.0.0"))
+
 a = Analysis(
     [os.path.join(WORKSPACE, "launcher.py")],
     pathex=[WORKSPACE],
@@ -33,6 +38,7 @@ a = Analysis(
     datas=[
         (os.path.join(ROOT, "web", "prebuilt", "index.html"), os.path.join("web", "prebuilt")),
         (os.path.join(ROOT, ".env.example"), "."),
+        (version_txt, "."),
     ] + (collect_data_files("webview", subdir="js") if WIN else []),
     # The app window is Windows' own web view (WebView2, through pywebview and pythonnet; the build group in
     # pyproject.toml). Qt stays out everywhere: a developer's app-mode .venv would pull ~500 MB of it in. Elsewhere the
