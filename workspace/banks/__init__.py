@@ -12,6 +12,11 @@ from .common import Bank
 BANKS: tuple[Bank, ...] = (kbank.BANK, ktb.BANK)
 
 
+def typed(row: dict) -> bool:
+    """A manual_entries.csv row entered by hand (the add page, or in the file), not a payment email: those say so."""
+    return "(email)" not in (row.get("Description") or "")
+
+
 def manual_bank(row: dict) -> str:
     """Bank of a manual_entries.csv row: its Bank column (payment emails are written with it), else "Manual".
     ponytail: files written before the Bank column tell email rows by their text; drop once none are left."""

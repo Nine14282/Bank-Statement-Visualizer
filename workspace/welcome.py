@@ -19,6 +19,9 @@ the wizard or the dashboard from that, web/src/components/setup/wizard.tsx) and 
                              time it opens Google's sign-in in the browser. Offered only when the Google keys are set
   POST /api/google           {id, secret, project, topic, subscription}: the Gmail settings, into the settings file
   POST /api/password         {bank, password, remember}: opens and parses that bank's locked files with it
+  POST /api/entry            {date, time, amount, out, bank, desc, cat}: one hand-typed transaction, into
+                             manual_entries.csv (the next update puts it in the ledger)
+  POST /api/entry/remove     {date, amount, bank, desc, cat}: delete one of those (never a payment email's row)
   POST /api/folder           open the data folder (Statement/, workspace/) in the file manager
   POST /api/clear            {confirm: "DELETE"}: delete all your data (launcher.py clear), then this app closes
   POST /api/finish           {theme, plan}: save the choices (each only if sent), build the ledger + dashboard; the
@@ -33,6 +36,7 @@ later request needs that cookie plus an X-Setup header other sites can't send. P
 """
 
 import contextlib
+import csv
 import io
 import json
 import os
@@ -43,6 +47,7 @@ import sys
 import threading
 import time
 import webbrowser
+from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -52,6 +57,7 @@ import pdfplumber
 
 import config  # loads the project's env settings into os.environ
 import update_statement
+from banks import manual_bank, typed
 from build_dashboard import EXPECTED, OUT, build
 from extract_ledger import BANKS, BY_ID, bank_from_name, bank_from_text, extract
 from update_statement import candidates
@@ -69,6 +75,7 @@ def note(msg: str) -> None:
 
 
 STATEMENTS = os.path.join(config.ROOT, "Statement")
+MANUAL_CSV = os.path.join(config.WORK, "manual_entries.csv")
 SETUP = "--setup" in sys.argv[1:]  # only the full setup page, not the browser app
 # Fixed, so the page keeps one address: a browser keeps what the page saves (labels, expected spending, theme) per
 # address, port included. Taken by something else: any free port, and that run's page starts from the defaults.
@@ -90,7 +97,8 @@ SAVED = {b.id for b in BANKS if any(os.environ.get(k) for k in b.passwords)}
 
 def detect(path: str) -> dict:
     """Bank and lock state of one PDF: opened with no password or a saved one if possible (then its page-1
-    text names the bank), else the file name; None = ask the user."""
+    text names the bank), else the file name; None = ask the user. broken: no password would help (cut off, or not
+    really a PDF). It counts as open, as the update skips it: asking for its password would block the user for good."""
     rows = update_statement.cached(path)
     if rows is not None:  # read before (workspace/.cache): no need to open it, and no password needed
         return {"bank": rows[0].get("Bank") if rows else None, "locked": False, "ok": True}
@@ -98,8 +106,10 @@ def detect(path: str) -> dict:
         try:
             with pdfplumber.open(path, password=pw) as pdf:
                 text = pdf.pages[0].extract_text() or ""
-        except Exception:  # noqa: S112  # wrong password or not a PDF: try the next one
-            continue
+        except Exception as e:
+            if update_statement.wrong_password(e):
+                continue
+            return {"bank": None, "locked": False, "ok": True, "broken": True}
         b = bank_from_text(text) or bank_from_name(path)
         return {"bank": b.id if b else None, "locked": pw is not None, "ok": True}
     b = bank_from_name(path)
@@ -138,6 +148,7 @@ def state() -> dict:
         "google": {k: bool(os.environ.get(v)) if k == "secret" else os.environ.get(v, "") for k, v in GOOGLE.items()},
         "folder": config.ROOT,
         "plan": plan,
+        "entries": [entry_view(r) for r in reversed(manual_rows()[0]) if typed(r)],
     }
 
 
@@ -154,11 +165,17 @@ def upload(raw_name: str, data: bytes) -> dict:
     while os.path.exists(os.path.join(STATEMENTS, name)) and open(os.path.join(STATEMENTS, name), "rb").read() != data:
         name, n = f"{stem} ({n}).pdf", n + 1  # a different file with the same name: keep both
     path = os.path.join(STATEMENTS, name)
+    new = not os.path.exists(path)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
+    found = detect(path)
+    if found.get("broken"):
+        if new:
+            os.remove(path)
+        raise ValueError("That PDF is damaged or incomplete. Download it from your bank again.")
     # Re-adding an identical file that was already in Statement/ must not make it removable from the page.
-    FILES[name] = {**detect(path), "uploaded": FILES.get(name, {}).get("uploaded", True)}
+    FILES[name] = {**found, "uploaded": FILES.get(name, {}).get("uploaded", True)}
     bank = BY_ID[FILES[name]["bank"]].name if FILES[name]["bank"] else "bank not recognised yet"
     note(f"added {name} ({bank})")
     return {"name": name, **FILES[name]}
@@ -221,6 +238,79 @@ def google(data: dict) -> dict:
             config.save(GOOGLE[k], v)
     sys.modules.pop("fetch_gmail", None)  # it reads these when imported: the next Gmail fetch imports it afresh
     note("Gmail settings saved" + (" (real time on)" if got["topic"] else ""))
+    return {"ok": True}
+
+
+def manual_rows() -> tuple[list, list]:
+    """manual_entries.csv: its rows (payment emails too) and column names."""
+    try:
+        with open(MANUAL_CSV, newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            return list(reader), list(reader.fieldnames or [])
+    except FileNotFoundError:
+        return [], []
+
+
+def entry_view(r: dict) -> dict:
+    """A manual_entries.csv row as the page lists it, and sends back to remove it."""
+    names = {"date": "Date", "amount": "Amount", "desc": "Description", "cat": "Category"}
+    return {**{k: r.get(col) or "" for k, col in names.items()}, "bank": manual_bank(r)}
+
+
+def add_entry(data: dict) -> dict:
+    """One transaction typed on the add page. With a bank, the update drops it once a statement or email has it."""
+    import fetch_gmail  # append_manual; Google's libraries load only when needed, as in gmail()
+
+    text = lambda k, n: " ".join(str(data.get(k) or "").replace("(email)", "").split())[:n]  # "(email)" marks emails
+    date, time_, bank, desc = text("date", 10), text("time", 5), str(data.get("bank") or ""), text("desc", 200)
+    try:
+        if not re.fullmatch(r"\d{4}-\d\d-\d\d", date) or not re.fullmatch(r"(\d\d:\d\d)?", time_):
+            raise ValueError
+        when = datetime.fromisoformat(f"{date} {time_}".strip())
+    except ValueError:
+        raise ValueError("Pick a valid date (the time is optional).") from None
+    if when > datetime.now():
+        raise ValueError("That date is in the future.")
+    try:
+        amount = round(float(data.get("amount") or 0), 2)
+    except (TypeError, ValueError):
+        amount = 0
+    if not 0 < amount < 1e9:
+        raise ValueError("Type an amount above 0 and under 1,000,000,000.")
+    if bank != "Manual" and bank not in BY_ID:
+        raise ValueError("Unknown account.")
+    if not desc:
+        raise ValueError("Say what it was for.")
+    out = data.get("out") is not False
+    row = {
+        "Date": f"{date} {time_}".strip(),
+        "Description": desc,
+        "Category": text("cat", 80) or ("Bill / purchase" if out else "Transfer in"),
+        "Amount": f"{-amount if out else amount:.2f}",
+        "Balance": "",
+        "Bank": bank,
+    }
+    if not fetch_gmail.append_manual(MANUAL_CSV, [row]):
+        raise ValueError(
+            "That exact transaction is already in the list. If it happened twice, change the text or time."
+        )
+    return {"ok": True}
+
+
+def remove_entry(data: dict) -> dict:
+    """ponytail: read, then replace the file; a Gmail fetch in another process appending in between would lose its row
+    (its statement still brings it). A lock file shared with fetch_gmail if that ever shows up."""
+    rows, header = manual_rows()
+    want = {k: str(data.get(k) or "") for k in ("date", "amount", "desc", "cat", "bank")}
+    hit = next((r for r in rows if typed(r) and entry_view(r) == want), None)
+    if hit is None:
+        raise ValueError("That transaction is no longer in the list.")
+    tmp = MANUAL_CSV + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, header, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(r for r in rows if r is not hit)
+    os.replace(tmp, MANUAL_CSV)
     return {"ok": True}
 
 
@@ -375,6 +465,10 @@ def handle(path: str, name: str, body: bytes, server=None) -> dict | None:
         return unlock(str(data.get("bank", "")), str(data.get("password", "")), bool(data.get("remember")))
     if path == "/api/google":
         return google(data)
+    if path == "/api/entry":
+        return add_entry(data)
+    if path == "/api/entry/remove":
+        return remove_entry(data)
     if path == "/api/folder":
         return show_folder()
     if path == "/api/clear":

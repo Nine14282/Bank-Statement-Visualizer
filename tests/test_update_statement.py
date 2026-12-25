@@ -261,3 +261,79 @@ def test_only_a_wrong_password_counts_as_one(monkeypatch):
     monkeypatch.setattr(us, "candidates", lambda path: [None])
     with pytest.raises(PdfminerException):
         us.read_pdf("a.pdf")
+
+
+def test_typed_entries_count_once(monkeypatch, tmp_path):
+    """A typed bank row gives way to the statement row or the email of the same payment, in any file order; with no
+    match (new income, cash, older than the statements) it is kept."""
+    src, dst = tmp_path / "Statement", tmp_path / "ledger.csv"
+    src.mkdir()
+    (src / "a.pdf").write_bytes(b"a")
+    stmt = [
+        row("2026-01-05 08:00", "x", "-1.00", "99.00", "KTB"),
+        row("2026-01-10 10:00", "salary", "500.00", "599.00", "KTB"),
+        row("2026-01-10 15:00", "shop", "-70.00", "529.00", "KTB"),
+    ]
+    monkeypatch.setattr(us, "read_pdf", lambda path: [dict(r) for r in stmt])
+    monkeypatch.setattr(build_dashboard, "build", lambda csv_path=None: None)
+    (tmp_path / "manual_entries.csv").write_text(
+        "Date,Description,Category,Amount,Balance,Bank\n"
+        "2026-01-10,typed salary,c,500.00,,KTB\n"  # no time: the statement's row of that day
+        "2026-01-10 14:58,typed shop,c,-70.00,,KTB\n"  # typed, emailed and in the statement
+        "2026-01-10 14:58,Bill / purchase (email) shop,c,-70.00,,KTB\n"
+        "2026-01-12 09:01,typed bill,c,-20.00,,KTB\n"  # typed before its email came
+        "2026-01-12 09:01,Bill / purchase (email) bill,c,-20.00,,KTB\n"
+        "2026-01-12,new income,c,500.00,,KTB\n"
+        "2026-01-10,cash gift,c,500.00,,Manual\n"
+        "2026-01-01,old income,c,5.00,,KTB\n",
+        encoding="utf-8-sig",
+    )
+    monkeypatch.setattr(sys, "argv", ["update_statement.py", str(src), str(dst)])
+    assert us.main() == 0
+    with open(dst, encoding="utf-8-sig") as f:
+        assert [r["Description"] for r in csv.DictReader(f)] == [
+            "old income",
+            "x",
+            "cash gift",
+            "salary",
+            "shop",
+            "new income",
+            "Bill / purchase (email) bill",
+        ]
+
+
+def test_a_shop_the_statement_does_not_name_takes_the_email_name(monkeypatch, tmp_path):
+    """ "004-BILLERID" is every shop of one bank: the email's shop stays on the row it fits best (same minute, else same
+    kind and closest), before the Future Amount tail; a transfer's text already says who, so it stays as it is."""
+    qr = "จ่ายค่าสินค้า/บริการ (MORPSW) 004-BILLERID"
+    bill = lambda date, desc, amt="-40.00": {**row(date, desc, amt, "", "KTB"), "Category": "Bill / purchase"}
+    stmt = [
+        bill("2026-01-10 10:00", qr),
+        bill("2026-01-10 10:05", qr),
+        bill("2026-01-10 12:00", qr),
+        {**row("2026-01-10 13:00", "TR to 123", "-9.00", "", "KTB"), "Category": "Transfer out"},
+        bill("2026-01-11 01:45", qr + " ~ Future Amount: 7 ~ Tran: X", "-7.00"),
+    ]
+    src, dst = tmp_path / "Statement", tmp_path / "ledger.csv"
+    src.mkdir()
+    (src / "a.pdf").write_bytes(b"a")
+    monkeypatch.setattr(us, "read_pdf", lambda path: [dict(r) for r in stmt])
+    monkeypatch.setattr(build_dashboard, "build", lambda csv_path=None: None)
+    (tmp_path / "manual_entries.csv").write_text(
+        "Date,Description,Category,Amount,Balance,Bank\n"
+        "2026-01-10 10:04,Bill / purchase (email) NEAR,Bill / purchase,-40.00,,KTB\n"
+        "2026-01-10 10:00,Bill / purchase (email) EXACT,Bill / purchase,-40.00,,KTB\n"
+        "2026-01-10 13:00,Transfer out (email) MUM,Transfer out,-9.00,,KTB\n"
+        "2026-01-10 23:30,Bill / purchase (email) LATE,Bill / purchase,-7.00,,KTB\n",
+        encoding="utf-8-sig",
+    )
+    monkeypatch.setattr(sys, "argv", ["update_statement.py", str(src), str(dst)])
+    assert us.main() == 0
+    with open(dst, encoding="utf-8-sig") as f:
+        assert [r["Description"] for r in csv.DictReader(f)] == [
+            qr + " (email) EXACT",
+            qr + " (email) NEAR",
+            qr,
+            "TR to 123",
+            qr + " (email) LATE ~ Future Amount: 7 ~ Tran: X",
+        ]

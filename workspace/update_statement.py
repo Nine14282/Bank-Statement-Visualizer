@@ -32,6 +32,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta
 
@@ -41,7 +42,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 
 import build_dashboard
 import config  # loads the project's env settings (KTB_PW, KBANK_PW, ...) into os.environ
-from banks import manual_bank
+from banks import manual_bank, typed
 from extract_ledger import BANKS, BY_ID, bank_from_name, extract, write_csv
 from txid import differences, stamp_ids
 
@@ -203,6 +204,36 @@ def by_minute(r):
     return r["Date"]
 
 
+def same_payment(r, s, window):
+    """Could known row s be manual row r? Same bank and amount, and close in time: within the bank's notice_window, or
+    for a row typed without a time, the same day (or posted late, early the next day)."""
+    if s.get("Bank") != r["Bank"] or float(s["Amount"]) != float(r["Amount"]):
+        return False
+    hours, late = window(s)
+    gap = datetime.fromisoformat(s["Date"]) - datetime.fromisoformat(r["Date"])
+    if len(r["Date"]) > 10:
+        return abs(gap) <= timedelta(hours=hours)
+    return timedelta(0) <= gap < timedelta(days=1, hours=hours if late else 0)
+
+
+# Krungthai prints a shop's QR payment as "004-BILLERID": the shop's bank, the same text for every shop of that bank.
+NO_SHOP = re.compile(r"\b\d{3}-BILLERID\b")
+
+
+def name_shop(row, email):
+    """Keep the shop's name from the payment email on such a statement row, as " (email) SHOP": the form email rows
+    have, which the page reads the payee from. It goes before the "~ Future Amount" tail, which the page cuts off."""
+    shop = email["Description"].partition("(email)")[2].strip()
+    if shop and email["Category"] == "Bill / purchase" and "(email)" not in row["Description"]:
+        row["Description"] = NO_SHOP.sub(lambda m: f"{m[0]} (email) {shop}", row["Description"], count=1)
+
+
+def fit(r, s):
+    """How well statement row s fits email or typed row r (smaller = better)."""
+    apart = datetime.fromisoformat(s["Date"]) - datetime.fromisoformat(r["Date"])
+    return s["Category"] != r["Category"], abs(apart)
+
+
 def own_transfers(rows):
     """Money moved between your own accounts (KTB <-> KBank) is neither income nor spending.
 
@@ -293,13 +324,13 @@ def main(progress=None) -> int:
         return 1
 
     step("merge")
-    # Hand-entered rows (spends no bank record covers) live in manual_entries.csv.
+    # Payment emails and hand-entered rows (the add page's "Add one transaction") live in manual_entries.csv.
     manual = os.path.join(HERE, "manual_entries.csv")
     if os.path.exists(manual):
         with open(manual, newline="", encoding="utf-8-sig") as f:
-            typed = list(csv.DictReader(f))
+            listed = list(csv.DictReader(f))
         extra = []
-        for n, r in enumerate(typed, 2):  # line 1 is the header
+        for n, r in enumerate(listed, 2):  # line 1 is the header
             try:
                 datetime.fromisoformat(r["Date"])
                 float(r["Amount"])
@@ -312,24 +343,32 @@ def main(progress=None) -> int:
             extra.append(r)
         for r in extra:
             r["Bank"] = manual_bank(r)
+        extra.sort(key=typed)  # emails first: a typed row then gives way to the email of the same payment
         extra = stamp_ids(extra)
+        # Same-minute matches first (stable), so a looser match can't take the row another email fits exactly.
+        extra.sort(key=lambda r: (typed(r), r["ID"] not in by_id))
         added = early = 0
         stmt = list(merged)  # statement rows only (before any manual row is added)
-        claimed = set()  # statement rows already matched to a manual row
+        known = list(merged)  # what a typed row is checked against: statement rows, plus the emails added below
+        # Rows already matched, apart: one payment can be typed, emailed and in the statement.
+        claimed, claimed_typed = set(), set()
         first = {}  # each bank's earliest statement row
         for s in stmt:
             first[s.get("Bank")] = min(first.get(s.get("Bank"), s["Date"]), s["Date"])
-        when = lambda r: datetime.fromisoformat(r["Date"])  # time is optional
         for r in extra:
+            by_hand = typed(r)
+            taken = claimed_typed if by_hand else claimed
             if r["ID"] in by_id:  # the bank statement already has it
-                claimed.add(r["ID"])
+                taken.add(r["ID"])
+                if not by_hand and by_id[r["ID"]].get("Bank") == r["Bank"]:
+                    name_shop(by_id[r["ID"]], r)
                 print(
                     f"  manual entry skipped, already in a statement: {r['Date']}  "
                     f"{float(r['Amount']):+,.2f}  {r['Description']}"
                 )
                 continue
-            if r["Bank"] != "Manual":  # a payment email (fetch_gmail): its bank's statement row wins
-                if r["Date"] < first.get(r["Bank"], "9999"):
+            if r["Bank"] != "Manual":  # a payment email (fetch_gmail) or typed bank row: the bank's statement row wins
+                if not by_hand and r["Date"] < first.get(r["Bank"], "9999"):
                     # Older than that bank's statements (K PLUS mail goes back years): no statement to check it
                     # against, no income beside it, and a transfer in from your other bank would count twice.
                     early += 1
@@ -338,30 +377,26 @@ def main(progress=None) -> int:
                 # bank's notice_window of a not-yet-matched statement row = same transaction.
                 # ponytail: fixed windows, 1:1 greedy; widen/narrow per bank if payments post later/earlier than that
                 window = BY_ID[r["Bank"]].notice_window if r["Bank"] in BY_ID else lambda s: (4, False)
-                hit = next(
-                    (
-                        s
-                        for s in stmt
-                        if s["ID"] not in claimed
-                        and s.get("Bank") == r["Bank"]
-                        and float(s["Amount"]) == float(r["Amount"])
-                        and abs(when(s) - when(r)) <= timedelta(hours=window(s)[0])
-                    ),
-                    None,
-                )
-                if hit:
-                    claimed.add(hit["ID"])
+                rows = known if by_hand else stmt
+                near = [s for s in rows if s["ID"] not in taken and same_payment(r, s, window)]
+                if near:  # the same kind of payment first, then the closest in time
+                    hit = min(near, key=functools.partial(fit, r))
+                    taken.add(hit["ID"])
+                    if not by_hand:
+                        name_shop(hit, r)
                     print(
-                        f"  notice matched to statement row, skipped: {r['Date']}  {float(r['Amount']):+,.2f}  "
-                        f"(statement {hit['Date']})"
+                        f"  {'typed entry' if by_hand else 'notice'} matched to a known row, skipped: {r['Date']}  "
+                        f"{float(r['Amount']):+,.2f}  (known row {hit['Date']})"
                     )
-                    if window(hit)[1]:
+                    if window(hit)[1] and not by_hand:
                         # The statement prints when the bank posted it (e.g. ~01:48 next day); the email says when it
                         # was paid. Keep the paid time. Amount, balance and ID stay the statement's.
                         hit["Date"] = r["Date"]
                     continue
             by_id[r["ID"]] = r
             merged.append(r)
+            if not by_hand:
+                known.append(r)
             added += 1
         print(f"  manual entries: {added} added of {len(extra)}")
         if early:

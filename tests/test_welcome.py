@@ -3,6 +3,7 @@ overwrite and only this setup's files can be removed; a password is saved only a
 replacing the old line; Gmail settings are checked before saving; deleting everything needs DELETE typed."""
 
 import http.client
+import json
 import os
 import sys
 import threading
@@ -162,21 +163,54 @@ def test_our_page_rejects_a_web_address(shows):
 # setup can't be removed from the page, even after the same file is uploaded again ---
 
 
+def pdf(tag):
+    """A PDF that opens (one blank page); tag makes its bytes different."""
+    return (
+        "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+        "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n% " + tag
+    ).encode()
+
+
 @pytest.fixture
 def uploaded(fresh_state, capsys):
-    welcome.upload("a.pdf", b"%PDF-1 a")
-    assert welcome.upload("a.pdf", b"%PDF-1 b")["name"] == "a (2).pdf"
+    welcome.upload("a.pdf", pdf("a"))
+    assert welcome.upload("a.pdf", pdf("b"))["name"] == "a (2).pdf"
     welcome.FILES["a.pdf"]["uploaded"] = False
-    welcome.upload("a.pdf", b"%PDF-1 a")
+    welcome.upload("a.pdf", pdf("a"))
     return fresh_state
 
 
 def test_same_name_other_content_is_kept_both(uploaded):
-    assert (uploaded / "a (2).pdf").read_bytes() == b"%PDF-1 b"
+    assert (uploaded / "a (2).pdf").read_bytes() == pdf("b")
 
 
 def test_identical_reupload_keeps_the_file(uploaded):
-    assert (uploaded / "a.pdf").read_bytes() == b"%PDF-1 a"
+    assert (uploaded / "a.pdf").read_bytes() == pdf("a")
+
+
+def test_a_damaged_pdf_is_refused_and_never_asks_for_a_password(fresh_state):
+    cut_off = b"%PDF-1.4 this download was cut off"
+    with pytest.raises(ValueError, match="damaged"):
+        welcome.upload("STM_x.pdf", cut_off)
+    assert not list(fresh_state.iterdir()) and not welcome.FILES
+    (fresh_state / "STM_x.pdf").write_bytes(cut_off)  # one already in the folder: listed, but nothing to unlock
+    welcome.scan(quiet=True)
+    assert welcome.FILES["STM_x.pdf"]["ok"] and not welcome.FILES["STM_x.pdf"]["locked"]
+    with pytest.raises(ValueError, match="damaged"):
+        welcome.upload("STM_x.pdf", cut_off)
+    assert (fresh_state / "STM_x.pdf").exists()  # not ours to delete
+
+
+def test_a_locked_pdf_still_asks_for_its_password(fresh_state, monkeypatch):
+    from pdfminer.pdfdocument import PDFPasswordIncorrect
+    from pdfplumber.utils.exceptions import PdfminerException
+
+    def locked(path, password=None):
+        raise PdfminerException(PDFPasswordIncorrect())
+
+    monkeypatch.setattr(welcome.pdfplumber, "open", locked)
+    got = welcome.upload("STM_x.pdf", pdf("x"))
+    assert (got["bank"], got["locked"], got["ok"]) == ("KBANK", True, False)
 
 
 def test_upload_rejects_a_non_pdf():
@@ -316,3 +350,60 @@ def test_google_accepts_the_consoles_full_topic_path(google_env, capsys):
 def test_clear_needs_delete_typed():
     with pytest.raises(ValueError):  # refused before anything runs
         welcome.handle("/api/clear", "", b'{"confirm": "delete"}')
+
+
+# --- one transaction typed by hand ---
+
+
+ENTRY = {"date": "2026-01-10", "time": "14:05", "amount": "1200.5", "out": False, "bank": "KBANK", "desc": " Salary "}
+
+
+@pytest.fixture
+def manual_csv(monkeypatch, tmp_path):
+    path = tmp_path / "manual_entries.csv"
+    monkeypatch.setattr(welcome, "MANUAL_CSV", str(path))
+    return path
+
+
+def post(path, data):
+    return welcome.handle(path, "", json.dumps(data).encode())
+
+
+def test_entry_is_listed_and_removed_but_emails_stay(manual_csv):
+    manual_csv.write_text(
+        "Date,Description,Category,Amount,Balance,Bank\n2026-01-01 09:00,Transfer out (email) a,c,-5.00,,KTB\n",
+        encoding="utf-8-sig",
+    )
+    assert post("/api/entry", ENTRY) == {"ok": True}
+    listed = welcome.state()["entries"]
+    assert listed == [
+        {"date": "2026-01-10 14:05", "amount": "1200.50", "desc": "Salary", "cat": "Transfer in", "bank": "KBANK"}
+    ]
+    with pytest.raises(ValueError, match="already"):  # a double click
+        post("/api/entry", ENTRY)
+    email = {"date": "2026-01-01 09:00", "amount": "-5.00", "desc": "Transfer out (email) a", "cat": "c", "bank": "KTB"}
+    with pytest.raises(ValueError):
+        post("/api/entry/remove", email)
+    assert post("/api/entry/remove", listed[0]) == {"ok": True}
+    assert welcome.state()["entries"] == []
+    assert "(email) a" in manual_csv.read_text(encoding="utf-8-sig")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"date": "2026-02-31"},
+        {"date": "2999-01-01"},
+        {"time": "25:00"},
+        {"amount": "-5"},
+        {"amount": "nan"},
+        {"amount": "0.001"},
+        {"amount": "1e9"},
+        {"bank": "X"},
+        {"desc": " (email) "},
+    ],
+)
+def test_entry_refuses_bad_input(manual_csv, bad):
+    with pytest.raises(ValueError):
+        post("/api/entry", {**ENTRY, **bad})
+    assert not manual_csv.exists()
