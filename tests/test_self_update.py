@@ -295,6 +295,27 @@ def test_a_tag_moved_off_the_signed_commit_is_refused(clone, net):
     assert self_update.STATUS["state"] == "error" and "isn't the one" in self_update.STATUS["message"]
 
 
+def test_a_wrong_tag_does_not_keep_the_right_one_out(clone, net):
+    publish(net, commit="b" * 40)
+    self_update.prepare()
+    assert git(clone, "tag") == "v1.3.1-beta"  # the refused tag isn't kept
+    git(clone, "tag", "v1.4.0")  # and one left from before is replaced
+    new = git(self_update.REPO + ".git", "rev-parse", "v1.4.0")
+    publish(net, commit=new)
+    self_update.prepare()
+    assert self_update.STATUS["state"] == "ready", self_update.STATUS
+    assert git(clone, "rev-parse", "v1.4.0") == new
+
+
+def test_an_annotated_tag_works_too(clone, net):
+    origin = self_update.REPO + ".git"
+    git(origin, "tag", "-f", "-a", "-m", "release", "v1.4.0")
+    self_update.prepare()
+    assert self_update.STATUS["state"] == "ready", self_update.STATUS
+    git(clone, "merge", "-q", "--ff-only", git(origin, "rev-parse", "main"))
+    assert git(clone, "describe", "--tags", "--abbrev=0") == "v1.4.0"
+
+
 def test_an_edit_made_after_the_check_stops_the_install(clone):
     self_update.prepare()
     (clone / "app.txt").write_text("mine")

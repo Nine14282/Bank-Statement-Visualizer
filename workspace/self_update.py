@@ -206,14 +206,18 @@ def git_check(commit: str) -> bool:
 
 
 def get_commit(m: dict) -> bool:
-    """Fetch the release's tag, straight from REPO whatever the clone's own remote is; git_check()'s answer."""
+    """Fetch the release's tag, straight from REPO whatever the clone's own remote is; git_check()'s answer. The clone
+    gets the tag (current() reads it after the update) only once it is the signed one: git never replaces a tag by
+    itself, so a wrong one would stay and keep the right one out."""
     STATUS["state"] = "downloading"
     ref = f"refs/tags/v{m['version']}"
-    got = git("fetch", "--quiet", "--no-tags", REPO + ".git", f"{ref}:{ref}")
+    got = git("fetch", "--quiet", "--no-tags", REPO + ".git", ref)
     if got.returncode:
         raise Refused(f"Getting the update failed: {got.stderr.strip()[-200:]}")
-    if git("rev-parse", "--verify", ref + "^{commit}").stdout.strip() != m["commit"]:
+    tag = git("rev-parse", "--verify", "FETCH_HEAD").stdout.strip()  # its own object, if the tag is an annotated one
+    if git("rev-parse", "--verify", tag + "^{commit}").stdout.strip() != m["commit"]:
         raise Refused("The update isn't the one that was signed, so it was not used.")
+    git("update-ref", ref, tag)
     return git_check(m["commit"])
 
 
