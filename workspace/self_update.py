@@ -30,7 +30,10 @@ import config  # loads the settings file into os.environ
 REPO = "https://github.com/Nine14282/Bank-Statement-Visualizer"
 # Ed25519 public keys (base64 of the 32 bytes): the one releases are signed with, and a spare whose private half is kept
 # offline, so losing the first doesn't leave every installed copy unable to update (README, Releasing).
-PUBLIC_KEYS: tuple[str, ...] = ()
+PUBLIC_KEYS: tuple[str, ...] = (
+    "ZqVagAX404q6tnAVXoNGQ/2p+JmODaI5AvdBjiWgzBA=",  # in use: UPDATE_SIGNING_KEY
+    "XLQwAVJ1VzZhaKQqRqHbmGqthF0S6ORm2AmuUWWQc4k=",  # spare
+)
 UPDATE_EXIT = 4  # app.py's and welcome.py's exit code for "install the update, then open again" (launcher.py run_cmd)
 
 FOLDER = os.path.join(config.WORK, ".app", "update")
