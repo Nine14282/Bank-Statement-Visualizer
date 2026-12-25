@@ -232,9 +232,9 @@ const SETUP = new URLSearchParams(location.search).has('setup')
 export default function App() {
   useLedger()   // re-render on a data swap: the empty state turns into the dashboard, and back
   const theme = useTheme()
-  // App window: Add statements (and Settings: the full setup) open over the dashboard, in this same page (no page load,
+  // App window: Add statements and Settings open over the dashboard, in this same page (no page load,
   // no transition). The dashboard stays underneath, inert, scroll position kept.
-  const [panel, setPanel] = useState<'add' | 'setup' | null>(null)
+  const [panel, setPanel] = useState<'add' | 'settings' | null>(null)
   useEffect(() => {
     if (!panel) return
     document.documentElement.style.overflow = 'hidden'   // the page underneath doesn't scroll meanwhile
@@ -248,7 +248,7 @@ export default function App() {
   return (
     <>
       <Ledger theme={theme} inert={!!panel}
-        onAdd={HOSTED ? () => setPanel('add') : undefined} onSettings={HOSTED ? () => setPanel('setup') : undefined} />
+        onAdd={HOSTED ? () => setPanel('add') : undefined} onSettings={HOSTED ? () => setPanel('settings') : undefined} />
       {!panel && <UpdateNotice />}
       <Updating />
       {/* closed without an update of its own: catch up on any the listener pushed meanwhile (main.tsx); after the

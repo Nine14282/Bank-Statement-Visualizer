@@ -65,8 +65,8 @@ function AddStatements({ onAdd }: { onAdd?: () => void }) {
         </p>
         <p className="mt-3 text-sm">{OPEN_APP}</p>
         <p className="mt-3 text-xs text-muted-foreground">
-          Rather have them added automatically? The app can fetch statements from Gmail: the last step of its Settings
-          shows how.
+          Rather have them added automatically? The app can fetch statements from Gmail: its Settings (the gear)
+          show how.
         </p>
       </PopoverContent>
     </Popover>
@@ -105,7 +105,7 @@ function Tabs({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
 
 export function TopBar({ rows, year, tab, onTab, theme: [theme, pickTheme], onAdd, onSettings }: {
   rows: Tx[]; year: string; tab: Tab; onTab: (t: Tab) => void; theme: ReturnType<typeof useTheme>; onAdd?: () => void
-  onSettings?: () => void   // app window only: the full setup again (theme, expected spending, passwords)
+  onSettings?: () => void   // app window only: the app's own settings (updates, Gmail, your data)
 }) {
   // the button steps to the next theme in the registry (with two themes: light <-> dark)
   const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]

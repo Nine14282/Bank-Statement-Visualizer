@@ -10,19 +10,20 @@ import { Input } from '@/components/ui/input'
 import { api, type Api } from '@/lib/api'
 import { bankName } from '@/lib/banks'
 import { TX, baht, signed } from '@/lib/ledger'
-import { expectedFor, newId, usePlan, type PlanItem } from '@/lib/plan'
+import { expectedFor, newId, type PlanItem } from '@/lib/plan'
 import { busy as updating, checkForUpdate, installUpdate, setAutoUpdate, useUpdate } from '@/lib/update'
 import { APP, HOSTED, OPEN_APP, cn, park } from '@/lib/utils'
 
-// Setup: the app's first run (App.tsx, mode="setup", in the window or the browser app at ?web), Settings over the
-// dashboard (onClose: no Welcome screen), or the browser's setup page alone (/?setup, welcome.py --setup).
+// Setup: the app's first run (App.tsx, mode="setup", in the window or the browser app at ?web), or the browser's setup
+// page alone (/?setup, welcome.py --setup).
 // Add statements (mode="add") is the short version over the dashboard: no welcome or spending steps, and
 // finishing leaves the saved expected spending alone.
+// Settings (mode="settings", the gear) is one page in the same frame: the app's own settings, no steps and no build.
 // One screen per step, no page scroll. The server already swapped its one-time link token for an HttpOnly cookie
 // (sent automatically); every call adds the X-Setup header, which other sites can't send without a CORS preflight.
 const SETUP_STEPS = ['Welcome', 'Statements', 'Passwords', 'Spending', 'Finish'] as const
 const ADD_STEPS = ['Statements', 'Passwords', 'Finish'] as const
-type Step = (typeof SETUP_STEPS)[number]
+type Step = (typeof SETUP_STEPS)[number] | 'Settings'
 
 type Progress = { stage: string; done: number; total: number }   // /api/progress: what the build is doing
 type BankRow = { id: string; name: string; saved: boolean }
@@ -37,19 +38,18 @@ const primary = 'inline-flex items-center justify-center gap-2 rounded-full bg-b
 const ghost = 'inline-flex items-center justify-center gap-2 rounded-full border px-4 py-2.5 text-sm transition hover:bg-muted active:scale-95 disabled:opacity-40 aria-disabled:opacity-40'
 const trash = 'grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-neg pointer-coarse:size-11'
 
-// mode: App.tsx says which; none = the browser's setup page. Over the dashboard (onClose, Settings) the full setup
-// skips its Welcome screen.
+// mode: App.tsx says which; none = the browser's setup page. onClose: add and settings, which open over the dashboard.
 export function Wizard({ mode, onClose }: {
-  mode?: 'setup' | 'add'; onClose?: () => void
+  mode?: 'setup' | 'add' | 'settings'; onClose?: () => void
 }) {
   const add = mode === 'add'
-  const steps: readonly Step[] = add ? ADD_STEPS : onClose ? SETUP_STEPS.slice(1) : SETUP_STEPS
+  const settings = mode === 'settings'
+  const steps: readonly Step[] = add ? ADD_STEPS : settings ? ['Settings'] : SETUP_STEPS
   const [step, setStep] = useState(0)
   const [way, setWay] = useState(0)   // the last move: 1 next, -1 back, 0 none yet
   const [st, setSt] = useState<State | null>(null)
   const [error, setError] = useState('')
-  const [shownPlan] = usePlan()   // over the dashboard (Settings) the Spending step starts from the list it shows, edits and all
-  const [plan, setPlan] = useState<PlanItem[]>(onClose ? shownPlan : [])
+  const [plan, setPlan] = useState<PlanItem[]>([])
   const [result, setResult] = useState<{ ok: boolean; log?: string; dashboard?: string } | null>(null)
   const [building, setBuilding] = useState(false)
   const [wiped, setWiped] = useState(false)   // Delete all my data went through
@@ -57,8 +57,8 @@ export function Wizard({ mode, onClose }: {
 
   const refresh = useCallback(() => api('/api/state').then((s: State) => setSt(s)).catch((e) => setError(e.message)), [setError])
   useEffect(() => {
-    api('/api/state').then((s: State) => { setSt(s); if (!onClose) setPlan(s.plan ?? []) }).catch((e) => setError(e.message))
-  }, [onClose])
+    api('/api/state').then((s: State) => { setSt(s); setPlan(s.plan ?? []) }).catch((e) => setError(e.message))
+  }, [])
 
   const files = st?.files ?? []
   const lockedBanks = [...new Set(files.filter((f) => f.locked && f.bank).map((f) => f.bank!))]
@@ -66,11 +66,9 @@ export function Wizard({ mode, onClose }: {
   const name = steps[step]
   // A bank is only needed to route a password: an unrecognised file that opens without one (e.g. a non-statement
   // PDF from a statement email) doesn't block, and the build just reads nothing from it.
-  // Settings never blocks: Gmail and your data are its last step, statements or not.
-  const settings = !!onClose && !add
-  const canNext = settings ? !uploading : name === 'Statements' ? files.length > 0 && files.every((f) => f.bank || f.ok) && !uploading
+  const canNext = name === 'Statements' ? files.length > 0 && files.every((f) => f.bank || f.ok) && !uploading
     : name === 'Passwords' ? files.every((f) => f.ok) : true
-  const hint = settings && name !== 'Spending' ? '' : name === 'Statements' ? (!files.length ? 'Add at least one statement to continue' : files.some((f) => !f.bank && !f.ok) ? 'Pick the bank for each locked file' : '')
+  const hint = name === 'Statements' ? (!files.length ? 'Add at least one statement to continue' : files.some((f) => !f.bank && !f.ok) ? 'Pick the bank for each locked file' : '')
     : name === 'Passwords' ? (files.some((f) => !f.ok) ? 'Unlock every bank to continue' : '')
     : name === 'Spending' ? 'Optional: you can skip this' : ''
 
@@ -82,10 +80,8 @@ export function Wizard({ mode, onClose }: {
   // Typed but not saved (a step's form says what, useDraft): leaving that step, or the page, asks first.
   const [draft, setDraft] = useState('')
   const [asking, setAsking] = useState<{ what: string; go: () => void } | null>(null)
-  const leave = (then: () => void, closing = false) => {
-    const edited = closing && settings && JSON.stringify(plan) !== JSON.stringify(shownPlan)
-    const what = [draft, edited && 'the changes to your spending list'].filter(Boolean).join(' and ')
-    if (what) setAsking({ what, go: then })
+  const leave = (then: () => void) => {
+    if (draft) setAsking({ what: draft, go: then })
     else then()
   }
   useEffect(() => {
@@ -94,7 +90,7 @@ export function Wizard({ mode, onClose }: {
     const esc = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !(e.target as HTMLElement | null)?.closest?.('input, textarea, select')) {
         if (asking) setAsking(null)
-        else leave(onClose!, true)
+        else leave(onClose!)
       }
     }
     window.addEventListener('keydown', esc)
@@ -133,8 +129,21 @@ export function Wizard({ mode, onClose }: {
     Statements: <Statements key="s" add={add} api={api} st={st} refresh={refresh} onError={setError} onDraft={setDraft} onBusy={(d) => setUploading((n) => Math.max(0, n + d))} />,
     Passwords: <Passwords key="p" api={api} st={st} banks={lockedBanks} refresh={refresh} />,
     Spending: <Spending key="e" plan={plan} setPlan={setPlan} onDraft={setDraft} />,
-    Finish: <Finish key="f" add={add} settings={!!onClose} building={building} progress={progress} result={result} retry={finish}
-      api={api} st={st} refresh={refresh} onError={setError} onDraft={setDraft} onWiped={() => setWiped(true)} onInstall={() => leave(installUpdate, true)} />,
+    Finish: <Finish key="f" add={add} building={building} progress={progress} result={result} retry={finish}
+      api={api} st={st} refresh={refresh} onError={setError} onDraft={setDraft} />,
+    Settings: (
+      <Frame key="o" title="Settings" sub="Each part saves by itself. Statements are in Add statements, regular spending in the Expected Spending tab.">
+        <Updates onInstall={() => leave(installUpdate)} />
+        <section className="space-y-3 rounded-2xl border p-4" data-od-id="gmail">
+          <div>
+            <p className="text-sm font-medium">Gmail</p>
+            <p className="text-xs text-muted-foreground">Optional. Banks email statements; Statement Visualizer can fetch them from Gmail by itself (read-only).</p>
+          </div>
+          <GmailSettings settings api={api} st={st} refresh={refresh} onError={setError} onDraft={setDraft} />
+        </section>
+        {st && <YourData api={api} folder={st.folder} onError={setError} onWiped={() => setWiped(true)} />}
+      </Frame>
+    ),
   }[name]
 
   // Over everything, with no way back: the dashboard underneath still holds the deleted numbers until the page closes.
@@ -164,17 +173,19 @@ export function Wizard({ mode, onClose }: {
         <span className="grid size-10 shrink-0 place-items-center rounded-full bg-foreground text-lg text-background" aria-hidden>฿</span>
         <div className="min-w-0">
           <p className="text-sm font-medium">Statement Visualizer</p>
-          <p className="text-xs text-muted-foreground">{add ? 'Add statements' : onClose ? 'Settings' : 'Setup'} · step {step + 1} of {steps.length}</p>
+          <p className="text-xs text-muted-foreground">{settings ? 'Settings' : <>{add ? 'Add statements' : 'Setup'} · step {step + 1} of {steps.length}</>}</p>
         </div>
-        <ol className="ml-auto hidden items-center gap-1 rounded-full border bg-card p-1 md:flex" aria-label="Setup steps">
-          {steps.map((s, i) => (
-            <li key={s} aria-current={i === step ? 'step' : undefined}
-              className={cn('relative rounded-full px-3 py-1.5 text-xs font-medium', i === step ? 'text-white' : i < step ? 'text-foreground' : 'text-muted-foreground')}>
-              {i === step && <span className="absolute inset-0 rounded-full bg-brand" />}
-              <span className="relative flex items-center gap-1">{i < step && <Check className="size-3" />}{s}</span>
-            </li>
-          ))}
-        </ol>
+        {!settings && (
+          <ol className="ml-auto hidden items-center gap-1 rounded-full border bg-card p-1 md:flex" aria-label="Setup steps">
+            {steps.map((s, i) => (
+              <li key={s} aria-current={i === step ? 'step' : undefined}
+                className={cn('relative rounded-full px-3 py-1.5 text-xs font-medium', i === step ? 'text-white' : i < step ? 'text-foreground' : 'text-muted-foreground')}>
+                {i === step && <span className="absolute inset-0 rounded-full bg-brand" />}
+                <span className="relative flex items-center gap-1">{i < step && <Check className="size-3" />}{s}</span>
+              </li>
+            ))}
+          </ol>
+        )}
       </header>
 
       <main className="relative flex min-h-0 flex-1 items-center justify-center px-4 py-3 sm:px-8">
@@ -201,12 +212,12 @@ export function Wizard({ mode, onClose }: {
       {!asking && !result?.ok && !building && (   // while building, the loader is the whole story
         <footer className="relative flex items-center gap-3 border-t bg-background/80 px-4 py-3 backdrop-blur sm:px-8">
           {/* over the dashboard (app window), Back on the first step returns to it */}
-          <button type="button" className={ghost} onClick={() => (onClose && step === 0 ? leave(onClose, true) : leave(() => go(-1)))}
+          <button type="button" className={ghost} onClick={() => leave(onClose && step === 0 ? onClose : () => go(-1))}
             disabled={step === 0 && !onClose}>
             <ArrowLeft className="size-4" />{onClose && step === 0 ? 'Dashboard' : 'Back'}
           </button>
           <span className="min-w-0 flex-1 text-center text-xs text-balance text-muted-foreground">{hint}</span>
-          {step < steps.length - 1 ? (
+          {settings ? null : step < steps.length - 1 ? (
             <button type="button" className={primary} disabled={!canNext} onClick={() => leave(() => go(1))}>
               {name === 'Spending' && !plan.length ? 'Skip' : 'Next'}<ArrowRight className="size-4" />
             </button>
@@ -308,10 +319,42 @@ function Statements({ add, api, st, refresh, onError, onDraft, onBusy }: {
     await refresh()
   }
   // The add page lists only what's new, or locked with no bank known (pick one to unlock it); the rest, including a
-  // PDF that opens but isn't a statement, is summed up in one line.
+  // PDF that opens but isn't a statement, is in a closed list below, to look through or remove.
   const all = st?.files ?? []
   const files = add ? all.filter((f) => f.uploaded || (!f.bank && !f.ok)) : all
-  const older = all.length - files.length
+  const older = all.filter((f) => !files.includes(f))
+  const row = (f: FileRow) => (
+    <li key={f.name} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+      {f.bank ? <BankLogo bank={f.bank} size={30} /> : <span className="grid size-[30px] place-items-center rounded-full bg-muted"><FileText className="size-4" /></span>}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium" title={f.name}>{f.name}</span>
+        <span className="block text-xs text-muted-foreground">
+          {f.bank ? bankName(f.bank) : f.ok ? 'Not recognised as a statement (adds nothing)' : 'Bank not recognised'} · {f.locked ? (f.ok ? 'unlocked' : 'password needed') : 'no password'}
+          {!f.uploaded && ' · already in Statement/'}
+        </span>
+      </span>
+      {!f.bank && !f.ok && (   // only to know whose password opens it
+        <select aria-label={`Bank for ${f.name}`} defaultValue="" className="h-9 rounded-full border bg-card px-3 text-sm"
+          onChange={async (e) => { await api('/api/bank', { name: f.name, bank: e.target.value }).catch((x) => onError(x.message)); refresh() }}>
+          <option value="" disabled>Which bank?</option>
+          {(st?.banks ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+      )}
+      {asking !== f.name && (
+        <button type="button" aria-label={`Remove ${f.name}`} className={trash}
+          onClick={(e) => { if (f.uploaded) { park(e); remove(f.name) } else setAsking(f.name) }}>
+          <Trash2 className="size-4" />
+        </button>
+      )}
+      {asking === f.name && (
+        <div role="alert" className="flex w-full flex-wrap items-center gap-2 rounded-xl bg-neg/10 px-3 py-2 text-xs">
+          <span className="min-w-0 flex-1">Delete this PDF from Statement/? Its transactions leave the dashboard at the next update.</span>
+          <button type="button" className={cn(ghost, 'py-1.5! text-neg')} onClick={(e) => { park(e); remove(f.name) }}>Remove</button>
+          <button type="button" autoFocus className={cn(ghost, 'py-1.5!')} onClick={(e) => { park(e); setAsking('') }}>Keep</button>
+        </div>
+      )}
+    </li>
+  )
   return (
     <Frame title={add ? 'Add new statements' : 'Add your statements'} icon={<Upload className="size-5" />}
       sub={add ? <>Drop the PDFs your bank sent since last time. Supported: {(st?.banks ?? []).map((b) => b.name).join(', ') || '…'}.</>
@@ -329,48 +372,18 @@ function Statements({ add, api, st, refresh, onError, onDraft, onBusy }: {
       {add && st && <OneTransaction api={api} st={st} refresh={refresh} onDraft={onDraft} />}
       <ul tabIndex={-1} className="min-h-16 shrink-0 divide-y overflow-y-auto rounded-2xl border sm:shrink" aria-label="Statements">
         {!files.length && !busy.length && <li className="px-4 py-5 text-center text-sm text-muted-foreground">{add ? 'No new statements yet.' : 'No statements yet.'}</li>}
-        {files.map((f) => (
-          <li key={f.name} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
-            {f.bank ? <BankLogo bank={f.bank} size={30} /> : <span className="grid size-[30px] place-items-center rounded-full bg-muted"><FileText className="size-4" /></span>}
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium" title={f.name}>{f.name}</span>
-              <span className="block text-xs text-muted-foreground">
-                {f.bank ? bankName(f.bank) : f.ok ? 'Not recognised as a statement (adds nothing)' : 'Bank not recognised'} · {f.locked ? (f.ok ? 'unlocked' : 'password needed') : 'no password'}
-                {!f.uploaded && ' · already in Statement/'}
-              </span>
-            </span>
-            {!f.bank && !f.ok && (   // only to know whose password opens it
-              <select aria-label={`Bank for ${f.name}`} defaultValue="" className="h-9 rounded-full border bg-card px-3 text-sm"
-                onChange={async (e) => { await api('/api/bank', { name: f.name, bank: e.target.value }).catch((x) => onError(x.message)); refresh() }}>
-                <option value="" disabled>Which bank?</option>
-                {(st?.banks ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
-            )}
-            {asking !== f.name && (
-              <button type="button" aria-label={`Remove ${f.name}`} className={trash}
-                onClick={(e) => { if (f.uploaded) { park(e); remove(f.name) } else setAsking(f.name) }}>
-                <Trash2 className="size-4" />
-              </button>
-            )}
-            {asking === f.name && (
-              <div role="alert" className="flex w-full flex-wrap items-center gap-2 rounded-xl bg-neg/10 px-3 py-2 text-xs">
-                <span className="min-w-0 flex-1">Delete this PDF from Statement/? Its transactions leave the dashboard at the next update.</span>
-                <button type="button" className={cn(ghost, 'py-1.5! text-neg')} onClick={(e) => { park(e); remove(f.name) }}>Remove</button>
-                <button type="button" autoFocus className={cn(ghost, 'py-1.5!')} onClick={(e) => { park(e); setAsking('') }}>Keep</button>
-              </div>
-            )}
-          </li>
-        ))}
+        {files.map(row)}
         {busy.map((n) => (
           <li key={`busy-${n}`} className="flex items-center gap-3 px-3 py-2.5 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" /><span className="truncate">Adding {n}…</span>
           </li>
         ))}
       </ul>
-      {older > 0 && (
-        <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Check className="size-3.5 text-pos" />{older} file{older === 1 ? '' : 's'} already in Statement/ {older === 1 ? 'is' : 'are'} included too.
-        </p>
+      {older.length > 0 && (
+        <details className="shrink-0 rounded-2xl border px-4 py-3" data-od-id="older-statements">
+          <summary className="cursor-pointer text-sm font-medium">Already in Statement/ <span className="font-normal text-muted-foreground">({older.length} file{older.length === 1 ? '' : 's'}, included too)</span></summary>
+          <ul tabIndex={-1} className="mt-3 max-h-60 divide-y overflow-y-auto border-t" aria-label="Statements already in Statement/">{older.map(row)}</ul>
+        </details>
       )}
     </Frame>
   )
@@ -465,7 +478,8 @@ function OneTransaction({ api, st, refresh, onDraft }: { api: Api; st: State; re
   )
 }
 
-// Fetch from Gmail: the Statements step, and the Gmail settings once saved. The first press signs in to Google.
+// Fetch from Gmail: the Statements step, and the setup's Gmail step once its settings are saved. The first press signs in to
+// Google.
 function GmailFetch({ api, refresh, onError, onBusy }: {
   api: Api; refresh: () => Promise<void>; onError: (m: string) => void; onBusy?: (change: number) => void   // +n when n things start, −n when they end
 }) {
@@ -613,10 +627,9 @@ function Spending({ plan, setPlan, onDraft }: { plan: PlanItem[]; setPlan: (p: P
   )
 }
 
-function Finish({ add, settings, building, progress, result, retry, api, st, refresh, onError, onDraft, onWiped, onInstall }: {
-  onDraft: (what: string) => void; add: boolean; settings: boolean; building: boolean; progress: Progress; result: { ok: boolean; log?: string; dashboard?: string } | null
-  retry: () => void; api: Api; st: State | null; refresh: () => Promise<void>; onError: (m: string) => void; onWiped: () => void
-  onInstall: () => void
+function Finish({ add, building, progress, result, retry, api, st, refresh, onError, onDraft }: {
+  onDraft: (what: string) => void; add: boolean; building: boolean; progress: Progress; result: { ok: boolean; log?: string; dashboard?: string } | null
+  retry: () => void; api: Api; st: State | null; refresh: () => Promise<void>; onError: (m: string) => void
 }) {
   if (building) {
     return (
@@ -650,20 +663,18 @@ function Finish({ add, settings, building, progress, result, retry, api, st, ref
       <Frame title="Ready to update" icon={<Check className="size-5" />}
         sub="Reads every statement in Statement/, new ones included, and rebuilds your dashboard.">
         <p className="rounded-2xl border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-          Tired of adding statements by hand? Statement Visualizer can fetch them from Gmail: the last step of the
-          app's Settings shows how.
+          Tired of adding statements by hand? Statement Visualizer can fetch them from Gmail: Settings (the gear on
+          the dashboard) shows how.
         </p>
         <p className="text-xs text-muted-foreground">Press “Update my dashboard” when you are ready.</p>
       </Frame>
     )
   }
   return (
-    <Frame title={settings ? 'Gmail, updates and your data' : 'Last thing: statements by email'} icon={<Mail className="size-5" />}
+    <Frame title="Last thing: statements by email" icon={<Mail className="size-5" />}
       sub="Gmail is optional, and you can set it up any time. Banks email statements; Statement Visualizer can fetch them from Gmail by itself (read-only).">
-      <div className="min-h-0 space-y-4 overflow-y-auto">
+      <div className="min-h-0 overflow-y-auto">
         <GmailSettings api={api} st={st} refresh={refresh} onError={onError} onDraft={onDraft} />
-        {settings && <Updates onInstall={onInstall} />}
-        {settings && st && <YourData api={api} folder={st.folder} onError={onError} onWiped={onWiped} />}
       </div>
       <p className="text-xs text-muted-foreground">Press “Build my dashboard” when you are ready.</p>
     </Frame>
@@ -671,19 +682,20 @@ function Finish({ add, settings, building, progress, result, retry, api, st, ref
 }
 
 // Gmail settings, saved into the settings file (welcome.py /api/google). Each field shows what is saved until edited;
-// the secret never comes back to the page, a blank one keeps the saved one.
+// the secret never comes back to the page, a blank one keeps the saved one. In Settings (settings) there is no Fetch from
+// Gmail: what it fetches needs an update of the dashboard, which Add statements does.
 const GMAIL_STEPS: [string, ReactNode][] = [
   ['Google Cloud', <>In <b>console.cloud.google.com</b> create a project and enable the <b>Gmail API</b>.</>],
   ['Consent screen', <>Choose <b>External</b> and add your own Gmail as a test user.</>],
   ['Credentials', <>Create an <b>OAuth client ID</b> of type <b>Desktop app</b>, then paste its ID and secret below and save.</>],
-  ['Sign in', <>Press <b>Fetch from Gmail</b> and sign in once. From then on the app checks Gmail each time it opens.</>],
 ]
+const SIGN_IN = 'and sign in once. From then on the app checks Gmail each time it opens.'
 
 // The words the server's messages use for each field (welcome.py GOOGLE_FORMAT).
 const NAMED: Record<keyof Google, RegExp> = { id: /client ID/i, secret: /client secret/i, project: /project ID/i, topic: /topic/i, subscription: /subscription/i }
 
-function GmailSettings({ api, st, refresh, onError, onDraft }: {
-  onDraft: (what: string) => void
+function GmailSettings({ settings, api, st, refresh, onError, onDraft }: {
+  settings?: boolean; onDraft: (what: string) => void
   api: Api; st: State | null; refresh: () => Promise<void>; onError: (m: string) => void
 }) {
   const [typed, setTyped] = useState<Partial<Record<keyof Google, string>>>({})
@@ -716,10 +728,11 @@ function GmailSettings({ api, st, refresh, onError, onDraft }: {
     } catch (e) { setWrong((e as Error).message) }
     setBusy(false)
   }
+  const signIn: [string, ReactNode] = ['Sign in', settings ? <>In <b>Add statements</b>, press <b>Fetch from Gmail</b> {SIGN_IN}</> : <>Press <b>Fetch from Gmail</b> {SIGN_IN}</>]
   return (
     <section className="space-y-3" data-od-id="gmail-settings">
       <ol className="space-y-2">
-        {GMAIL_STEPS.map(([t, text], i) => (
+        {[...GMAIL_STEPS, signIn].map(([t, text], i) => (
           <li key={t} className="flex gap-3 rounded-2xl border px-3 py-2.5">
             <span className="grid size-6 shrink-0 place-items-center rounded-full bg-brand/15 text-xs font-semibold text-brand">{i + 1}</span>
             <p className="text-sm"><b className="font-medium">{t}.</b> <span className="text-muted-foreground">{text}</span></p>
@@ -752,7 +765,7 @@ function GmailSettings({ api, st, refresh, onError, onDraft }: {
           <Reveal what="the Gmail settings" shown={shown} onShown={setShown} />
         </div>
       </form>
-      {st?.gmail && <GmailFetch api={api} refresh={refresh} onError={onError} />}
+      {!settings && st?.gmail && <GmailFetch api={api} refresh={refresh} onError={onError} />}
     </section>
   )
 }
