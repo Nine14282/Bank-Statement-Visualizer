@@ -6,6 +6,11 @@
 # releases/latest/download/StatementVisualizer-Setup.exe. PyInstaller doesn't cross-compile, so the .exe is built here,
 # on Windows. Actions are pinned to commit SHAs; the Python packages come from uv.lock (uv sync --locked).
 #
+# A release also needs its update signed, for the app's own updates (workspace/self_update.py): the sign job writes
+# update.json (version, commit, Setup's SHA-256) and signs it with the Ed25519 private key in the secret
+# UPDATE_SIGNING_KEY of the environment "release", which should ask for your approval and allow only v* tags (README,
+# Releasing). No key, or one that isn't in self_update.PUBLIC_KEYS: no release.
+#
 # Optional, off until set up (README, "The Windows program", Releasing):
 #   SignPath code signing of a tag's .exe and Setup: repository variables SIGNPATH_ORGANIZATION_ID and
 #     SIGNPATH_PROJECT_SLUG, secret SIGNPATH_API_TOKEN; artifact configurations in .signpath/.
@@ -81,6 +86,7 @@ jobs:
             if (-not (Test-Path (Join-Path $internal $f))) { throw "the build has no $f" }
           }
           if (-not (Get-ChildItem -Recurse -Path $internal -Filter Python.Runtime.dll)) { throw "the build has no Python.Runtime.dll" }
+          if ((Get-Content "$internal\version.txt" -Raw).Trim() -ne $env:SV_VERSION) { throw "version.txt isn't $env:SV_VERSION" }
           $info = (Get-Item dist\StatementVisualizer\StatementVisualizer.exe).VersionInfo
           if ($info.ProductVersion -ne $env:SV_VERSION) { throw "the .exe's version info says '$($info.ProductVersion)'" }
 
@@ -197,6 +203,24 @@ jobs:
           # Some data to keep: a silent uninstall answers its "delete your data too?" with the default, No.
           $data = @((Join-Path $dir "Statement\keep.pdf"), (Join-Path $dir "workspace\ledger.csv"))
           foreach ($f in $data) { Set-Content $f "x" }
+          # An update as the app does it (launcher.py, install_update): over the installed copy, then the app opens.
+          # Not -Wait: that also waits for the app Setup opens.
+          $p = Start-Process -PassThru (Resolve-Path dist\StatementVisualizer-Setup.exe) `
+                 -ArgumentList "/SILENT", "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1", "/LOG=`"$log`""
+          $null = $p.Handle   # keeps the exit code readable
+          if (-not $p.WaitForExit(300000)) { Get-Content $log; throw "the update didn't finish" }
+          if ($p.ExitCode) { Get-Content $log; throw "the update failed ($($p.ExitCode))" }
+          foreach ($f in $data) { if (-not (Test-Path $f)) { throw "the update removed the user's data: $f" } }
+          $n = 0
+          while (-not (Get-Process StatementVisualizer -ErrorAction SilentlyContinue)) {
+            if ($n++ -ge 60) { Get-Content $log; throw "the app didn't open after the update" }
+            Start-Sleep -Milliseconds 500
+          }
+          while ($running = Get-Process StatementVisualizer -ErrorAction SilentlyContinue) {
+            if ($n++ -ge 200) { throw "the app didn't stop" }
+            $running | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 500
+          }
           $p = Start-Process -Wait -PassThru (Join-Path $dir "unins000.exe") `
                  -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
           if ($p.ExitCode) { throw "uninstall failed ($($p.ExitCode))" }
@@ -211,10 +235,60 @@ jobs:
             dist/StatementVisualizer-Setup.exe
           if-no-files-found: error
 
+  sign:
+    # Its own job: the only one that sees the signing key. The key is in the environment, so it is out of reach until
+    # you approve the run there.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [tests, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+        with:
+          version: "0.11.26"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: StatementVisualizer-windows-${{ github.sha }}
+          path: built
+      - name: Describe the update
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir signed
+          jq -n --arg version "${TAG#v}" --arg commit "$(git rev-parse HEAD)" \
+            --arg setup_sha256 "$(sha256sum built/dist/StatementVisualizer-Setup.exe | cut -d' ' -f1)" \
+            '{version: $version, commit: $commit, setup_sha256: $setup_sha256}' > signed/update.json
+          cat signed/update.json
+      - name: Sign it
+        env:
+          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::No UPDATE_SIGNING_KEY in the environment 'release' (README, Releasing)"; exit 1; }
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/key.pem"
+          trap 'rm -f "$RUNNER_TEMP/key.pem"' EXIT
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/key.pem" -in signed/update.json -out signed/update.json.sig
+      - name: Check it as the app will
+        run: |
+          uv sync --locked --no-dev
+          PYTHONPATH=workspace uv run --no-sync python -c "
+          import self_update
+          read = lambda n: open('signed/' + n, 'rb').read()
+          print(self_update.verify(read('update.json'), read('update.json.sig')))"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: update-${{ github.sha }}
+          path: signed/
+          if-no-files-found: error
+
   release:
     # Its own job: only this one can write to the repo, and it runs none of the build's code.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [tests, build]   # either one failing: nothing is published
+    needs: [tests, build, sign]   # any one failing: nothing is published
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -224,6 +298,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: StatementVisualizer-windows-${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: update-${{ github.sha }}
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -235,7 +312,7 @@ jobs:
           mv dist/StatementVisualizer-Setup.exe .
           sha256sum StatementVisualizer-Setup.exe StatementVisualizer-windows.zip > SHA256SUMS.txt
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes \
-            StatementVisualizer-Setup.exe StatementVisualizer-windows.zip SHA256SUMS.txt
+            StatementVisualizer-Setup.exe StatementVisualizer-windows.zip SHA256SUMS.txt update.json update.json.sig
 
       # A second opinion from ~70 antivirus engines before people download it; a false positive shows here first
       # (README, "The Windows program", Releasing). The free API allows 4 requests a minute.
