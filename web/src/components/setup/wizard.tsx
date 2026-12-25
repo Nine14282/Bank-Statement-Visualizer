@@ -7,10 +7,12 @@ import { useRemoval } from '@/components/ledger/plan'
 import { BankLogo, Segmented } from '@/components/ledger/widgets'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { api, type Api } from '@/lib/api'
 import { bankName } from '@/lib/banks'
 import { TX, baht, signed } from '@/lib/ledger'
 import { expectedFor, newId, usePlan, type PlanItem } from '@/lib/plan'
-import { APP, HOSTED, OPEN_APP, bridge, cn, park } from '@/lib/utils'
+import { busy as updating, checkForUpdate, installUpdate, setAutoUpdate, useUpdate } from '@/lib/update'
+import { APP, HOSTED, OPEN_APP, cn, park } from '@/lib/utils'
 
 // Setup: the app's first run (App.tsx, mode="setup", in the window or the browser app at ?web), Settings over the
 // dashboard (onClose: no Welcome screen), or the browser's setup page alone (/?setup, welcome.py --setup).
@@ -22,32 +24,6 @@ const SETUP_STEPS = ['Welcome', 'Statements', 'Passwords', 'Spending', 'Finish']
 const ADD_STEPS = ['Statements', 'Passwords', 'Finish'] as const
 type Step = (typeof SETUP_STEPS)[number]
 
-// The app window (App.tsx shows this over the dashboard) has no server: pywebview's bridge (lib/utils.ts) calls
-// workspace/app.py's Api.call with the same paths. PDFs travel base64-encoded.
-const base64 = (b: Blob) => new Promise<string>((ok, fail) => {
-  const r = new FileReader()
-  r.onload = () => ok(String(r.result).split(',', 2)[1])
-  r.onerror = () => fail(r.error)
-  r.readAsDataURL(b)
-})
-
-const api: Api = async (path, body, raw = false) => {
-  if (APP) {
-    const [p, q] = path.split('?')
-    const j = await (await bridge()).call(p, new URLSearchParams(q).get('name') ?? '', raw ? await base64(body as Blob) : body ?? null)
-    if (j?.error) throw new Error(j.error)
-    return j
-  }
-  const r = await fetch(path, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { 'X-Setup': '1', ...(body === undefined ? {} : { 'Content-Type': raw ? 'application/pdf' : 'application/json' }) },
-    body: body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body),
-  })
-  const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.error ?? (r.status === 403 ? `This page's session ended. ${OPEN_APP}` : `Statement Visualizer stopped answering (${r.status}): was its window closed? ${OPEN_APP}`))
-  return j
-}
-
 type Progress = { stage: string; done: number; total: number }   // /api/progress: what the build is doing
 type BankRow = { id: string; name: string; saved: boolean }
 type FileRow = { name: string; bank: string | null; locked: boolean; ok: boolean; uploaded: boolean }
@@ -55,7 +31,6 @@ type FileRow = { name: string; bank: string | null; locked: boolean; ok: boolean
 type Google = { id: string; secret: boolean; project: string; topic: string; subscription: string }
 type State = { banks: BankRow[]; files: FileRow[]; plan: PlanItem[]; gmail: boolean; google: Google; folder: string; entries: Entry[] }
 type Entry = { date: string; amount: string; desc: string; cat: string; bank: string }   // a hand-typed transaction
-type Api = (path: string, body?: unknown, raw?: boolean) => Promise<any>   // JSON from welcome.py; each caller reads its own fields
 
 
 const primary = 'inline-flex items-center justify-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white shadow-[0_8px_20px_-8px_var(--brand)] transition hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-40 disabled:shadow-none'
@@ -159,7 +134,7 @@ export function Wizard({ mode, onClose }: {
     Passwords: <Passwords key="p" api={api} st={st} banks={lockedBanks} refresh={refresh} />,
     Spending: <Spending key="e" plan={plan} setPlan={setPlan} onDraft={setDraft} />,
     Finish: <Finish key="f" add={add} settings={!!onClose} building={building} progress={progress} result={result} retry={finish}
-      api={api} st={st} refresh={refresh} onError={setError} onDraft={setDraft} onWiped={() => setWiped(true)} />,
+      api={api} st={st} refresh={refresh} onError={setError} onDraft={setDraft} onWiped={() => setWiped(true)} onInstall={() => leave(installUpdate, true)} />,
   }[name]
 
   // Over everything, with no way back: the dashboard underneath still holds the deleted numbers until the page closes.
@@ -638,9 +613,10 @@ function Spending({ plan, setPlan, onDraft }: { plan: PlanItem[]; setPlan: (p: P
   )
 }
 
-function Finish({ add, settings, building, progress, result, retry, api, st, refresh, onError, onDraft, onWiped }: {
+function Finish({ add, settings, building, progress, result, retry, api, st, refresh, onError, onDraft, onWiped, onInstall }: {
   onDraft: (what: string) => void; add: boolean; settings: boolean; building: boolean; progress: Progress; result: { ok: boolean; log?: string; dashboard?: string } | null
   retry: () => void; api: Api; st: State | null; refresh: () => Promise<void>; onError: (m: string) => void; onWiped: () => void
+  onInstall: () => void
 }) {
   if (building) {
     return (
@@ -682,10 +658,11 @@ function Finish({ add, settings, building, progress, result, retry, api, st, ref
     )
   }
   return (
-    <Frame title={settings ? 'Gmail and your data' : 'Last thing: statements by email'} icon={<Mail className="size-5" />}
+    <Frame title={settings ? 'Gmail, updates and your data' : 'Last thing: statements by email'} icon={<Mail className="size-5" />}
       sub="Gmail is optional, and you can set it up any time. Banks email statements; Statement Visualizer can fetch them from Gmail by itself (read-only).">
       <div className="min-h-0 space-y-4 overflow-y-auto">
         <GmailSettings api={api} st={st} refresh={refresh} onError={onError} onDraft={onDraft} />
+        {settings && <Updates onInstall={onInstall} />}
         {settings && st && <YourData api={api} folder={st.folder} onError={onError} onWiped={onWiped} />}
       </div>
       <p className="text-xs text-muted-foreground">Press “Build my dashboard” when you are ready.</p>
@@ -793,6 +770,45 @@ function Reveal({ what, shown, onShown }: { what: string; shown: boolean; onShow
       <button type="button" className={cn(ghost, 'py-1.5!')} autoFocus onClick={() => { setAsking(false); onShown(true) }}>Yes, show</button>
       <button type="button" className={cn(ghost, 'py-1.5!')} onClick={() => { setBack(true); setAsking(false) }}>Cancel</button>
     </span>
+  )
+}
+
+// Settings only: updates of the app itself (lib/update.ts, workspace/self_update.py). Installing closes the app, so
+// anything typed but not saved here is asked about first (onInstall).
+function Updates({ onInstall }: { onInstall: () => void }) {
+  const { update: u, problem } = useUpdate()
+  if (!u) return null
+  const wait = updating(u)
+  const text = problem || (u.state === 'checking' ? 'Checking…' : u.state === 'downloading' ? `Downloading version ${u.latest}…`
+    : u.state === 'current' ? 'You have the latest version.' : u.state === 'ready' ? `Version ${u.latest} is ready to install.`
+    : u.state === 'manual' ? `Version ${u.latest} is out. ${u.message}` : u.message)
+  return (
+    <section className="space-y-3 rounded-2xl border p-4" data-od-id="updates">
+      <div>
+        <p className="text-sm font-medium">Updates</p>
+        <p className="text-xs text-muted-foreground">{u.current ? <>This is version <span className="num">{u.current}</span></> : 'This copy has no version number'}</p>
+      </div>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" checked={u.on} onChange={(e) => setAutoUpdate(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]" />
+        <span>
+          Look for new versions automatically
+          <span className="block text-xs text-muted-foreground">
+            Checks GitHub when the app opens and downloads new versions. GitHub sees your internet address, never your
+            statements. Nothing installs until you press Restart to update.
+          </span>
+        </span>
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        {u.state === 'ready' && <button type="button" className={primary} onClick={onInstall}>Restart to update</button>}
+        <button type="button" className={ghost} aria-disabled={wait} onClick={() => { if (!wait) checkForUpdate() }}>
+          {wait && <Loader2 className="size-4 animate-spin" />}Check for updates
+        </button>
+        {(u.state === 'ready' || u.state === 'manual') && (
+          <a href={u.page} target="_blank" rel="noreferrer" className="text-xs underline underline-offset-4">{u.state === 'ready' ? 'What’s new' : 'Open the download page'}</a>
+        )}
+      </div>
+      <p role="status" className={cn('text-xs empty:hidden', problem || u.state === 'error' ? 'text-neg' : 'text-muted-foreground')}>{text}</p>
+    </section>
   )
 }
 

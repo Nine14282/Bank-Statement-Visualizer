@@ -9,6 +9,7 @@ import { useActiveSection, useAfterPaint, type Tab } from '@/lib/nav'
 import { usePlan, type PlanItem } from '@/lib/plan'
 import { useTheme } from '@/lib/themes'
 import { Wizard } from '@/components/setup/wizard'
+import { UpdateNotice, Updating } from '@/components/ledger/update'
 import { SpendRate } from '@/components/ledger/spend-rate'
 import { TxTable } from '@/components/ledger/tx-table'
 import { MoneyMovement, MonthSpend, Overview, Payees, RecentTx, Segmented, WalletStack } from '@/components/ledger/widgets'
@@ -248,6 +249,8 @@ export default function App() {
     <>
       <Ledger theme={theme} inert={!!panel}
         onAdd={HOSTED ? () => setPanel('add') : undefined} onSettings={HOSTED ? () => setPanel('setup') : undefined} />
+      {!panel && <UpdateNotice />}
+      <Updating />
       {/* closed without an update of its own: catch up on any the listener pushed meanwhile (main.tsx); after the
           panel has left the page, which the update checks for */}
       {panel && <Wizard mode={panel} onClose={() => {

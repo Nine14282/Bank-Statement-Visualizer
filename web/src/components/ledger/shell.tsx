@@ -1,4 +1,5 @@
 import { Bell, CircleCheck, Download, Moon, Settings, Sun, Upload } from 'lucide-react'
+import { UpdatePill } from '@/components/ledger/update'
 import { Tip } from '@/components/ledger/info'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SECTIONS, goTo, type Tab } from '@/lib/nav'
@@ -112,10 +113,11 @@ export function TopBar({ rows, year, tab, onTab, theme: [theme, pickTheme], onAd
   const issues = g.months.length + g.breaks.length
   return (
     <header data-od-id="topbar"
-      className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b border-transparent bg-background/80 px-4 py-3 backdrop-blur-md sm:px-6 md:flex-nowrap md:pl-24 lg:pr-8">
+      className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b border-transparent bg-background/80 px-4 py-3 backdrop-blur-md sm:px-6 md:pl-24 lg:pr-8">
       <span className="grid size-11 shrink-0 place-items-center rounded-full bg-foreground text-lg text-background md:absolute md:left-4" aria-hidden>฿</span>
       <Tabs tab={tab} onTab={onTab} />
       <div className="ml-auto flex shrink-0 items-center gap-2">
+        <UpdatePill />
         <AddStatements onAdd={onAdd} />
         <button type="button" onClick={() => download(rows, `ledger-${year}.csv`)}
           className="hidden h-11 items-center gap-2 rounded-full border bg-card px-4 text-sm font-medium transition hover:bg-muted active:scale-95 sm:flex">
