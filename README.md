@@ -319,7 +319,7 @@ A portable `StatementVisualizer-windows.zip` is on each release: extract it into
 Downloads, Documents or `Program Files`) and run the `.exe` there.
 
 **Releasing:** pushing a `v*` tag (e.g. `v1.0.0`) builds, smoke-tests (`StatementVisualizer.exe --smoke`), installs and
-uninstalls silently, then publishes Setup, the zip and `SHA256SUMS.txt`
+uninstalls silently, runs every CI check on the tagged commit, and only if all of it passes publishes Setup, the zip and `SHA256SUMS.txt`
 ([`windows-build.yml`](.github/workflows/windows-build.yml)). Optional:
 
 - **Code signing** (free for open source): join the [SignPath Foundation](https://signpath.org/), set up the

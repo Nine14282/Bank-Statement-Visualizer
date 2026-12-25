@@ -2,7 +2,7 @@
 # smoke check and a fresh install with the built .exe, wraps it in StatementVisualizer-Setup.exe (Inno Setup,
 # statement-visualizer.iss, preinstalled on GitHub's Windows images), installs and uninstalls that Setup silently, and
 # uploads it and StatementVisualizer-windows.zip as an artifact named after the commit. A pushed v* tag (e.g. v1.0.0)
-# also publishes both on a GitHub release with their SHA-256 sums, so the download link stays the same:
+# also runs all of ci.yml and, if that passes too, publishes both on a GitHub release with their SHA-256 sums, so the download link stays the same:
 # releases/latest/download/StatementVisualizer-Setup.exe. PyInstaller doesn't cross-compile, so the .exe is built here,
 # on Windows. Actions are pinned to commit SHAs; the Python packages come from uv.lock (uv sync --locked).
 #
@@ -24,6 +24,11 @@ permissions:
   contents: read
 
 jobs:
+  tests:
+    # The whole CI on the tagged commit, next to the build: a release needs both.
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+
   build:
     runs-on: windows-latest
     timeout-minutes: 60   # a signed release waits for SignPath (its approval included)
@@ -209,7 +214,7 @@ jobs:
   release:
     # Its own job: only this one can write to the repo, and it runs none of the build's code.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [tests, build]   # either one failing: nothing is published
     runs-on: ubuntu-latest
     permissions:
       contents: write
