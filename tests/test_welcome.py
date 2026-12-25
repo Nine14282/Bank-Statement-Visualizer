@@ -307,7 +307,7 @@ def test_ping_needs_the_cookie(web, cookie):
     assert web("GET", "/api/ping", cookie).status == 204
 
 
-# --- Gmail settings (Settings, last step): checked before saving; a blank secret keeps the saved one; real time needs
+# --- Gmail settings (Settings): checked before saving; a blank secret keeps the saved one; real time needs
 # all three of its fields ---
 
 ID = "123-abc.apps.googleusercontent.com"

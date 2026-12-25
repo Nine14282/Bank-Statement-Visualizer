@@ -69,9 +69,9 @@ The app opens a short setup (about 2 minutes):
 ## Everyday use
 
 - **Add statements** (top bar): drop the new PDFs, press **Update**. Duplicates are dropped, so overlapping statements
-  are fine.
-- **Settings** (the gear): statements (remove any you don't want), expected spending, passwords, Gmail, **Open data
-  folder**, **Delete all my data**. Gmail keys and the data folder stay hidden until you press **Show** and confirm.
+  are fine. **Already in Statement/** there lists the older ones: remove any you don't want.
+- **Settings** (the gear): app updates, Gmail, **Open data folder**, **Delete all my data**. Gmail keys and the data
+  folder stay hidden until you press **Show** and confirm.
 - **Updates**: the app asks once whether it may look for new versions ([below](#update)).
 - **Theme**: the sun / moon button in the top bar. Light is the default.
 - **Export CSV** (top bar) saves the ledger for Excel.
@@ -100,8 +100,8 @@ aside until you add that statement.
 1. Create a project. **APIs & Services → Library**: enable **Gmail API**.
 2. **OAuth consent screen**: *External*, and add your own Gmail as a **test user**.
 3. **Credentials → Create credentials → OAuth client ID → Desktop app**.
-4. In the app: **Settings → last step**, paste the client ID and secret, **Save Gmail settings**.
-5. Press **Fetch from Gmail** and approve read-only access in the browser (once).
+4. In the app: **Settings** (the gear), paste the client ID and secret, **Save Gmail settings**.
+5. **Add statements → Fetch from Gmail**, and approve read-only access in the browser (once).
 
 Good to know:
 
@@ -120,8 +120,8 @@ setup above:
 3. Topic → **Permissions → Add principal** `gmail-api-push@system.gserviceaccount.com`, role **Pub/Sub Publisher**.
 4. **Pub/Sub → Subscriptions → Create**: that topic, **Pull**, retention **1 day**.
 5. **Google Auth Platform → Data Access → Add scope** `https://www.googleapis.com/auth/pubsub`.
-6. In the app: **Settings → last step → Real time**: project ID, topic, subscription, then save.
-7. Press **Fetch from Gmail** and sign in again (the login now includes Pub/Sub).
+6. In the app: **Settings → Real time**: project ID, topic, subscription, then save.
+7. **Add statements → Fetch from Gmail**, and sign in again (the login now includes Pub/Sub).
 
 The listener then runs while the app window is open (log: `workspace/.app/gmail-listen.log`). It only searches the
 last 7 days; older mail comes with the next **Fetch from Gmail**.
@@ -151,7 +151,7 @@ While it runs, the app's own listener steps aside (reopen the window to see new 
 
 ## Update
 
-The app can do it: say **Yes** when it asks, or turn it on in **Settings → last step → Updates**. It then looks on GitHub
+The app can do it: say **Yes** when it asks, or turn it on in **Settings → Updates**. It then looks on GitHub
 each time it opens and downloads a new version. **Nothing installs until you press Update** (top bar) or **Restart to
 update** (Settings): the app closes, updates and opens again. Your data stays. **Check for updates** there works with the
 setting off too.

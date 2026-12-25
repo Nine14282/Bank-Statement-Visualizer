@@ -205,7 +205,7 @@ def gmail() -> dict:
     return {"files": len(got), "notices": notices}
 
 
-# The Gmail settings the page can set (Settings, last step): its field -> the setting's name, and what each must look
+# The Gmail settings the page can set (Settings): its field -> the setting's name, and what each must look
 # like (Google Cloud console values; a topic or subscription also as its full path, as the console copies it).
 GOOGLE = {
     "id": "GOOGLE_CLIENT_ID",

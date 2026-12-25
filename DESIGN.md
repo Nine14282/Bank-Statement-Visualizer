@@ -45,8 +45,9 @@ changes, update this file to match. Read it before you add or restyle a screen.
   small icons.
 - The setup wizard is one screen per step and the page itself never scrolls (`h-dvh`). Long content scrolls inside
   the step's `Frame` card. Add statements opens the same wizard in add mode over the dashboard (App.tsx,
-  `mode="add"`, in the app window and the browser app at `?web`): Statements → Passwords → Finish only, listing just
-  the new files. Settings is the full wizard minus Welcome; its last step holds the Gmail settings and "Your data".
+  `mode="add"`, in the app window and the browser app at `?web`): Statements → Passwords → Finish only, listing the
+  new files, with the older ones in a closed list below. Settings (`mode="settings"`) is one page in the same frame, no
+  steps and no build: Updates, Gmail, "Your data".
 
 ### Motion
 
@@ -75,7 +76,7 @@ Plain CSS, no animation library (Motion was removed in 2026-12: 124 KB).
   page over the dashboard in the same page (`App.tsx`, no page load, no transition); Dashboard (or Esc, except while
   uploading or building) closes it the same way. Text is selectable and Ctrl+wheel zooms, as in a tab (`app.py`). The window starts in the --background of the
   theme mode the page showed last (`themes.ts` tells `app.py`), so there's no flash of the other theme.
-  Settings (gear, top bar) opens the full setup the same way, minus its Welcome screen. With no data yet the window
+  Settings (gear, top bar) opens its page the same way. With no data yet the window
   shows the full setup itself (so does the browser app at `?web`; a page opened from disk shows No data yet).
   Around an update:
   - **Loader** (`wizard.tsx`): ring filling per statement read, stage icon, one- or two-word label (Starting, Reading

@@ -364,7 +364,7 @@ def run_cmd(args):
                         setup when there's no ledger yet. Installs what's missing first. No window possible here? The
                         same app opens in the browser (welcome.py), and stops a few minutes after its tab is closed
     run --web           the app in the browser instead of the window (also the default after install --web)
-    run --setup         only the full setup page, in the browser (in the app: the Settings button)
+    run --setup         only the full setup page, in the browser
     run --app           the app, also with nobody at the terminal (what the launcher runs)
     run --rebuild       no browser: rebuild from the PDFs already in Statement/ (asks for a password in the terminal
                         if needed). Also what runs when nobody is at the terminal (a script)

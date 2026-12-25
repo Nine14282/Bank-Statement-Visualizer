@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The app: the dashboard in its own window, what ./run.sh and the app-menu launcher open. With no ledger yet it runs
-the first-time setup itself; Add statements and Settings (the full setup again) open over the dashboard.
+the first-time setup itself; Add statements and Settings open over the dashboard.
 
 Shows web/dist/index.html through pywebview: on Linux in Qt's web view (PyQt6 + QtWebEngine, i.e. Chromium; pip
 packages, nothing from apt), on macOS in the system's WebKit, on Windows in WebView2 (Edge's engine, part of Windows;
